@@ -4,7 +4,7 @@ O banco e a edição funcionam sem modelos. Preparar um motor e baixar seus arqu
 
 ## Whisper
 
-Origem: [whisper.cpp](https://github.com/ggml-org/whisper.cpp), versão `v1.9.6`, licença MIT. O modelo multilíngue `base` usado nesta máquina ocupa aproximadamente 141 MiB. Seu download vem do repositório [ggerganov/whisper.cpp](https://huggingface.co/ggerganov/whisper.cpp), utilizado pelo script oficial do projeto. O aplicativo proprietário Whisper Notes não é uma dependência.
+Origem: [whisper.cpp](https://github.com/ggml-org/whisper.cpp), versão `v1.9.6`, licença MIT. O modelo multilíngue `base` usado nesta máquina ocupa aproximadamente 141 MiB. Para Mac e VPS, recomenda-se `large-v3-turbo-q5_0` (547 MiB), que errou bem menos em pt-BR na comparação registrada em [Iteração local](Iteracao-local.md). O app iOS usa qualquer `ggml-*.bin` colocado em `ios/Models`. Seu download vem do repositório [ggerganov/whisper.cpp](https://huggingface.co/ggerganov/whisper.cpp), utilizado pelo script oficial do projeto. O aplicativo proprietário Whisper Notes não é uma dependência.
 
 Depois de obter e extrair a versão oficial, na pasta do código do Whisper:
 

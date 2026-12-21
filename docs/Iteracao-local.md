@@ -57,3 +57,43 @@ As suítes automatizadas usam dados temporários. O ZIP de Downloads permanece i
 ## Referências
 
 [Whisper.cpp oficial](https://github.com/ggml-org/whisper.cpp) oferece execução local em iOS, macOS, Linux e outras plataformas. [SystemLanguageModel](https://developer.apple.com/documentation/foundationmodels/systemlanguagemodel) representa o modelo de texto local da Apple, sujeito à disponibilidade no dispositivo.
+
+# Continuação com Claude Code em 20 de dezembro de 2026
+
+O projeto passou a ter Git local (`main`, sem remoto). Cada etapa abaixo tem um commit próprio.
+
+## Correções no iPhone
+
+- **Gravação com a tela bloqueada.** `UIBackgroundModes` inclui `audio`; sair do app ou bloquear o telefone não encerra mais a captura. Ligações e desconexão do microfone encerram a captura e **transcrevem o que já foi gravado**, em vez de exigir um toque extra.
+- **Transcrição e resumo em segundo plano.** Ambos pedem tempo extra ao iOS. Se o app for encerrado durante a transcrição, ela é retomada ao abrir (no máximo duas tentativas, para não repetir uma falha).
+- **Whisper.** Os lotes de 30 s são cortados no ponto de menor energia dos últimos 5 s, e não mais no meio da palavra. O texto do lote anterior serve de contexto; há prompt inicial em pt-BR; lotes silenciosos são ignorados, assim como segmentos com alta probabilidade de não-fala e frases fantasmas conhecidas ("Legendas pela comunidade Amara.org"). O app usa qualquer `ggml-*.bin` em `ios/Models`.
+- **Editor.** Notas com resumo aceito mostram o seletor **Resumo | Transcrição**; cada parte é editada separadamente e o Markdown é recomposto (compatível com CLI e protocolo v1).
+- **Lista.** Separadores "Hoje", "Ontem" e dia da semana; a prévia mostra o resumo, sem marcadores `##`; estados "Resumindo" e "Resumo para conferir".
+- **Resumo.** Rejeitado se trouxer números ausentes da nota (iOS e CLI). Na CLI, marcadores `<|im_start|>`/`<|im_end|>` dentro da nota não fecham mais o prompt do Qwen.
+- **Sincronização.** Páginas de 100 notas em vez de 5.
+
+## Verificações
+
+- iOS: 25 testes (1 ignorado fora do script de sincronização). CLI: 29. API: 15 no Mac (1 só para Linux).
+- `bash macos/testar_sincronizacao.sh`: servidor local + CLI + código de sincronização do iOS no simulador. Cobre recebimento, edição, criação, conflito entre dois aparelhos com combinação, exclusão sem ressurreição e reenvio idempotente. Aprovado.
+- Contêiner de produção (Waitress) construído e executado: dois clientes CLI sincronizaram, revogação bloqueou o aparelho, espelho Markdown e backup gerados, nenhum token nos logs.
+- Linux (aarch64, `python:3.13-slim`): API 16/16 e CLI 29/29. whisper.cpp v1.9.6 compilado no contêiner; `nota transcribe` transcreveu e salvou nota.
+- Capturas: [editor](verificacoes/editor-resumo-transcricao.png) e [lista](verificacoes/lista-ios-hoje-ontem.png).
+
+## Comparação de modelos Whisper (Mac, Metal, voz sintética Luciana, 10 frases)
+
+| Modelo | Tamanho | WER | Tempo por frase (~6 s) |
+| --- | --- | --- | --- |
+| base (atual) | 141 MiB | 19,5% | 0,6 s |
+| small-q5_1 | 181 MiB | 20,0% | 0,9 s |
+| small | 465 MiB | 18,5% | 1,5 s |
+| large-v3-turbo-q5_0 | 547 MiB | **12,9%** | 2,7 s |
+
+A WER conta "9" contra "nove" e "R$ 1.500" contra "mil e quinhentos" como erro, então exagera. O turbo acertou "R$ 1.500", "sexta-feira", "Ana" e "KVM02"; o base escreveu "ser esta feira" e "KV em 102". Vozes robóticas (Eddy, Flo) derrubaram todos os modelos para WER acima de 70%; voz real ainda precisa ser testada. Os modelos baixados estão em `~/Library/Application Support/NotaModels`.
+
+## Pendências
+
+- iPhone físico: conectado, mas sem conta Apple no Xcode (0 identidades de assinatura) e sem imagem de desenvolvedor montada. Depende do titular.
+- Escolher o modelo do iPhone (base ou turbo, +406 MiB no app) depois de testar com voz real.
+- Medir o turbo na CPU do VPS real.
+- Foundation Models continua `modelNotReady` neste Mac.

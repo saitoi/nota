@@ -230,10 +230,22 @@ enum LocalSpeech {
         return available
     }
 
+    /// Primeiro modelo ggml-*.bin incluído em Models. Trocar o modelo é só substituir o arquivo.
+    static var bundledWhisper: URL? {
+        #if canImport(whisper)
+        return Bundle.main.urls(forResourcesWithExtension: "bin", subdirectory: "Models")?
+            .filter { $0.lastPathComponent.hasPrefix("ggml-") }
+            .sorted { $0.lastPathComponent < $1.lastPathComponent }.first
+        #else
+        return nil
+        #endif
+    }
+
     static func prepare(install: Bool) async throws -> String {
         #if canImport(whisper)
-        if Bundle.main.url(forResource: "ggml-base", withExtension: "bin", subdirectory: "Models") != nil {
-            return "Whisper multilíngue disponível no aparelho, sem conexão."
+        if let model = bundledWhisper {
+            let name = model.deletingPathExtension().lastPathComponent.replacingOccurrences(of: "ggml-", with: "")
+            return "Whisper \(name) disponível no aparelho, sem conexão."
         }
         #endif
         let engine = try await choose()
@@ -248,7 +260,7 @@ enum LocalSpeech {
 
     static func transcribe(_ folder: URL) async throws -> (text: String, damaged: Bool) {
         #if canImport(whisper)
-        if let model = Bundle.main.url(forResource: "ggml-base", withExtension: "bin", subdirectory: "Models") {
+        if let model = bundledWhisper {
             return try await EmbeddedWhisper.shared.transcribe(folder, model: model)
         }
         #endif
