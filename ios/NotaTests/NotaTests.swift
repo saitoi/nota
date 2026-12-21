@@ -872,6 +872,66 @@ final class TranscriptionComparisonTests: XCTestCase {
         return String(kept).split(separator: " ").map { numbers[String($0)] ?? String($0) }
     }
 
+    /// Grafias equivalentes (Fixtures/equivalencias.json e, se houver, Fixtures/minhas-falas/equivalencias.json):
+    /// variante normalizada → forma canônica. Igual a tools/medir-minhas-falas.py.
+    static let equivalences: [[String]: [String]] = {
+        var out = [[String]: [String]]()
+        let bundle = Bundle(for: TranscriptionComparisonTests.self)
+        for subdirectory in ["Fixtures", "Fixtures/minhas-falas"] {
+            guard let url = bundle.url(forResource: "equivalencias", withExtension: "json", subdirectory: subdirectory),
+                  let data = try? Data(contentsOf: url),
+                  let table = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { continue }
+            for (canon, variants) in table where !canon.hasPrefix("_") {
+                for variant in variants as? [String] ?? [] { out[words(variant)] = words(canon) }
+            }
+        }
+        return out
+    }()
+
+    private static func canonical(_ tokens: [String]) -> [String] {
+        let longest = equivalences.keys.map(\.count).max() ?? 0
+        var out = [String](), i = 0
+        outer: while i < tokens.count {
+            for n in stride(from: min(longest, tokens.count - i), through: 1, by: -1) {
+                if let canon = equivalences[Array(tokens[i..<i + n])] {
+                    out += canon
+                    i += n
+                    continue outer
+                }
+            }
+            out.append(tokens[i])
+            i += 1
+        }
+        return out.map { $0.replacingOccurrences(of: "'", with: "") }
+    }
+
+    /// Junta 2 ou 3 palavras seguidas quando, coladas, formam uma palavra do outro texto (to do = todo).
+    private static func joined(_ tokens: [String], _ other: [String]) -> [String] {
+        let vocabulary = Set(other)
+        var out = [String](), i = 0
+        outer: while i < tokens.count {
+            for n in [3, 2] where i + n <= tokens.count {
+                let glued = tokens[i..<i + n].joined()
+                if vocabulary.contains(glued) {
+                    out.append(glued)
+                    i += n
+                    continue outer
+                }
+            }
+            out.append(tokens[i])
+            i += 1
+        }
+        return out
+    }
+
+    /// Erros e palavras do gabarito, com as grafias equivalentes valendo como iguais.
+    static func score(_ reference: [String], _ hypothesis: [String]) -> (errors: Int, words: Int) {
+        var expected = canonical(reference), heard = canonical(hypothesis)
+        expected = joined(expected, heard)
+        heard = joined(heard, expected)
+        return (errors(expected, heard), expected.count)
+    }
+
     static func errors(_ reference: [String], _ hypothesis: [String]) -> Int {
         var previous = Array(0...hypothesis.count)
         for (i, word) in reference.enumerated() {
@@ -887,6 +947,9 @@ final class TranscriptionComparisonTests: XCTestCase {
     func testWordErrorRateHelper() {
         XCTAssertEqual(Self.words("Três limões, Let’s Encrypt!"), ["3", "limões", "let's", "encrypt"])
         XCTAssertEqual(Self.errors(["a", "b", "c"], ["a", "x", "c", "d"]), 2)
+        XCTAssertEqual(Self.score(Self.words("Anota nos todos pra amanhã"), Self.words("Anota nos to do's para amanhã")).errors, 0)
+        XCTAssertEqual(Self.score(Self.words("manda um email, ok?"), Self.words("Manda um e-mail, okay?")).errors, 0)
+        XCTAssertEqual(Self.score(["a", "b", "c"], ["a", "x", "c", "d"]).errors, 2)
     }
 
     /// Copia os trechos e soma ruído branco com a relação sinal-ruído pedida.
@@ -1092,11 +1155,11 @@ final class ModelLabTests: XCTestCase {
                 let elapsed = await clock.measure {
                     do { text = try await lab.transcribe(sample.folder) } catch { text = "" }
                 }
-                let wrong = TranscriptionComparisonTests.errors(sample.reference, TranscriptionComparisonTests.words(text))
+                let (wrong, count) = TranscriptionComparisonTests.score(sample.reference, TranscriptionComparisonTests.words(text))
                 let sum = sums[sample.set] ?? (0, 0, 0, 0)
-                sums[sample.set] = (sum.errors + wrong, sum.words + sample.reference.count, sum.time + seconds(elapsed), sum.audio + sample.seconds)
+                sums[sample.set] = (sum.errors + wrong, sum.words + count, sum.time + seconds(elapsed), sum.audio + sample.seconds)
                 print(String(format: "NOTA-LAB-ITEM %@ %@ %@ wer=%.1f%% | %@", model.rawValue, sample.set, sample.name,
-                             100 * Double(wrong) / Double(max(1, sample.reference.count)), text.replacingOccurrences(of: "\n", with: " ")))
+                             100 * Double(wrong) / Double(max(1, count)), text.replacingOccurrences(of: "\n", with: " ")))
             }
             for (set, sum) in sums.sorted(by: { $0.key < $1.key }) {
                 print(String(format: "NOTA-LAB TOTAL %@ %@ wer=%.2f%% (%d/%d) tempo=%.1fs audio=%.0fs", model.rawValue, set,

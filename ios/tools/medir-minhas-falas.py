@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Taxa de erro por palavra de cada modelo nas suas gravações, a partir do log do ModelLabTests
 (TEST_RUNNER_NOTA_LAB_SETS=minhas-falas) e do gabarito revisado. Mesma normalização do teste:
-minúsculas, sem pontuação, numerais de 2 a 10 como dígitos. Não imprime nenhum texto das falas.
+minúsculas, sem pontuação, numerais de 2 a 10 como dígitos e grafias equivalentes
+de NotaTests/Fixtures/equivalencias.json (mais a lista pessoal em minhas-falas/). Não imprime nenhum texto das falas.
 
 Uso: python3 -I ios/tools/medir-minhas-falas.py LOG_DO_TESTE
 """
@@ -25,6 +26,57 @@ def words(text):
     return [NUMBERS.get(w, w) for w in kept.split()]
 
 
+def table():
+    """Variante → forma canônica, das listas geral e pessoal (NotaTests/Fixtures/…/equivalencias.json)."""
+    out = {}
+    for path in (FIXTURE.parent / "equivalencias.json", FIXTURE / "equivalencias.json"):
+        if path.exists():
+            for canon, variants in json.loads(path.read_text()).items():
+                if not canon.startswith("_"):
+                    for variant in variants:
+                        out[tuple(words(variant))] = tuple(words(canon))
+    return out
+
+
+def canonical(tokens, rules):
+    longest = max((len(k) for k in rules), default=0)
+    out, i = [], 0
+    while i < len(tokens):
+        for n in range(min(longest, len(tokens) - i), 0, -1):
+            if tuple(tokens[i:i + n]) in rules:
+                out.extend(rules[tuple(tokens[i:i + n])])
+                i += n
+                break
+        else:
+            out.append(tokens[i])
+            i += 1
+    return [t.replace("'", "") for t in out]
+
+
+def joined(tokens, other):
+    """Junta 2 ou 3 palavras seguidas quando, coladas, formam uma palavra do outro texto (to do = todo)."""
+    vocabulary = set(other)
+    out, i = [], 0
+    while i < len(tokens):
+        for n in (3, 2):
+            if i + n <= len(tokens) and "".join(tokens[i:i + n]) in vocabulary:
+                out.append("".join(tokens[i:i + n]))
+                i += n
+                break
+        else:
+            out.append(tokens[i])
+            i += 1
+    return out
+
+
+def score(ref, hyp, rules):
+    """(erros, palavras do gabarito) com as equivalências aplicadas."""
+    ref, hyp = canonical(ref, rules), canonical(hyp, rules)
+    ref = joined(ref, hyp)
+    hyp = joined(hyp, ref)
+    return errors(ref, hyp), len(ref)
+
+
 def errors(ref, hyp):
     previous = list(range(len(hyp) + 1))
     for i, word in enumerate(ref):
@@ -45,17 +97,19 @@ def main():
             times[m[1]] = (float(m[2]), float(m[3]))
         elif m := LOAD.match(line):
             loads[m[1]] = float(m[2])
-    total = sum(len(r) for r in refs.values())
-    print(f"{len(refs)} falas com gabarito, {total} palavras")
+    rules = table()
+    print(f"{len(refs)} falas com gabarito, {sum(len(r) for r in refs.values())} palavras, {len(rules)} equivalências")
     rows = []
     for model, hyps in found.items():
-        wrong = sum(errors(ref, hyps.get(name, [])) for name, ref in refs.items())
-        per = sorted(100 * errors(ref, hyps.get(name, [])) / max(1, len(ref)) for name, ref in refs.items())
-        rows.append((wrong / max(1, total), model, wrong, per[len(per) // 2] if per else 0))
-    for rate, model, wrong, median in sorted(rows):
+        strict = sum(errors(ref, hyps.get(name, [])) for name, ref in refs.items())
+        scored = [score(ref, hyps.get(name, []), rules) for name, ref in refs.items()]
+        wrong, total = sum(e for e, _ in scored), sum(n for _, n in scored)
+        per = sorted(100 * e / max(1, n) for e, n in scored)
+        rows.append((wrong / max(1, total), model, wrong, total, strict, per[len(per) // 2] if per else 0))
+    for rate, model, wrong, total, strict, median in sorted(rows):
         spent, audio = times.get(model, (0, 0))
-        print(f"{model:20s} erro={100 * rate:5.1f}% ({wrong}/{total})  mediana/fala={median:5.1f}%  "
-              f"tempo={spent:5.1f}s p/ {audio:.0f}s  preparo={loads.get(model, 0):.1f}s")
+        print(f"{model:20s} erro={100 * rate:5.1f}% ({wrong}/{total}; sem equivalências {strict})  "
+              f"mediana/fala={median:5.1f}%  tempo={spent:5.1f}s p/ {audio:.0f}s  preparo={loads.get(model, 0):.1f}s")
 
 
 if __name__ == "__main__":

@@ -1,0 +1,79 @@
+{
+ "_comentario": "Grafias equivalentes no cálculo de erro dos modelos de transcrição: cada chave é a forma canônica e a lista traz as variantes. Vale para gabarito e transcrição, depois da normalização (minúsculas, sem pontuação). Além desta lista, palavras escritas juntas ou separadas contam como iguais (to-dos = todos, e-mail = email). Equivalências só suas: NotaTests/Fixtures/minhas-falas/equivalencias.json, que fica fora do git.",
+ "para": [
+  "pra"
+ ],
+ "para o": [
+  "pro"
+ ],
+ "está": [
+  "tá"
+ ],
+ "estou": [
+  "tô"
+ ],
+ "estava": [
+  "tava"
+ ],
+ "você": [
+  "cê",
+  "vc"
+ ],
+ "vocês": [
+  "cês"
+ ],
+ "não é": [
+  "né"
+ ],
+ "ok": [
+  "okay",
+  "okey",
+  "oquei"
+ ],
+ "todos": [
+  "to do",
+  "to dos",
+  "to do's",
+  "todo's",
+  "to-do",
+  "to-dos",
+  "to-do's"
+ ],
+ "email": [
+  "e-mail"
+ ],
+ "online": [
+  "on-line"
+ ],
+ "offline": [
+  "off-line"
+ ],
+ "wifi": [
+  "wi-fi"
+ ],
+ "iphone": [
+  "i-phone"
+ ],
+ "hum": [
+  "hm",
+  "hmm",
+  "uhum",
+  "aham",
+  "ahã"
+ ],
+ "hã": [
+  "ãh",
+  "hein",
+  "han",
+  "ham",
+  "hãm"
+ ],
+ "ah": [
+  "ahh",
+  "aa"
+ ],
+ "é": [
+  "eh",
+  "éh"
+ ]
+}
