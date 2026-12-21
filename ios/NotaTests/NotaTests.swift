@@ -705,7 +705,7 @@ final class NotaTests: XCTestCase {
         book.setCategory(health, of: second)
         book.setCategory(.tarefa, of: task)
         XCTAssertTrue(book.categories.contains(empty))
-        XCTAssertEqual(book.deleteCategories([NoteCategory("saude")!, empty, .tarefa]), 2)
+        XCTAssertEqual(book.deleteCategories([NoteCategory("saude")!, empty, .tarefa]).count, 2)
         XCTAssertFalse(book.categories.contains(health))
         XCTAssertFalse(book.categories.contains(empty))
         XCTAssertNil(book.notes[first]?.category)

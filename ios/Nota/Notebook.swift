@@ -17,9 +17,19 @@ final class Notebook: ObservableObject {
     @Published private(set) var syncing = false
     @Published private(set) var syncIssue: String?
     @Published var alert: String?
-    /// Aviso breve, sem botão, que some sozinho.
-    @Published private(set) var toast: String?
+    /// Aviso breve que some sozinho; pode trazer um botão Desfazer.
+    struct Toast: Equatable {
+        let id = UUID()
+        let text: String
+        var undo: (@MainActor () -> Void)?
+        static func == (lhs: Toast, rhs: Toast) -> Bool { lhs.id == rhs.id }
+    }
+    @Published private(set) var toast: Toast?
     private var toastTask: Task<Void, Never>?
+    /// Dados de cada nota para a lista, recalculados só quando a nota muda.
+    private var digests = [String: NoteDigest]()
+    private var flushTask: Task<Void, Never>?
+    private var lastSync: Date?
     @Published var permissionDenied = false
     /// A gravação em curso acrescenta fala a uma nota existente.
     @Published private(set) var appending = false
@@ -103,20 +113,59 @@ final class Notebook: ObservableObject {
         }
     }
 
-    func show(_ message: String) {
+    func show(_ message: String, undo: (@MainActor () -> Void)? = nil) {
         toastTask?.cancel()
-        toast = message
+        toast = Toast(text: message, undo: undo)
         toastTask = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(2.5))
+            try? await Task.sleep(for: .seconds(undo == nil ? 2.5 : 5))
             guard !Task.isCancelled else { return }
             self?.toast = nil
         }
     }
 
-    /// Move para Excluídas (recuperável). Usado pelo gesto de deslizar na lista.
-    func trash(_ id: String) {
-        guard recordingID != id, notes[id]?.deleted == false else { return }
-        edit(id) { $0.deleted = true }
+    func dismissToast() {
+        toastTask?.cancel()
+        toast = nil
+    }
+
+    func digest(_ note: Note) -> NoteDigest {
+        let stamp = NoteDigest.Stamp(note)
+        if let cached = digests[note.id], cached.stamp == stamp { return cached }
+        let fresh = NoteDigest(note, stamp: stamp)
+        digests[note.id] = fresh
+        return fresh
+    }
+
+    /// Move notas para Excluídas (recuperáveis) numa única gravação. Devolve como desfazer.
+    @discardableResult
+    func trash(_ ids: [String]) -> (@MainActor () -> Void)? {
+        let chosen = ids.filter { recordingID != $0 && notes[$0]?.deleted == false }
+        guard !chosen.isEmpty, perform({ db in
+            try db.updateAll(chosen) { note in
+                note.deleted = true
+                note.changed()
+            }
+        }) else { return nil }
+        scheduleSync()
+        return { [weak self] in self?.restore(chosen) }
+    }
+
+    func restore(_ ids: [String]) {
+        let chosen = ids.filter { notes[$0]?.deleted == true }
+        guard !chosen.isEmpty, perform({ db in
+            try db.updateAll(chosen) { note in
+                note.deleted = false
+                note.changed()
+            }
+        }) else { return }
+        scheduleSync()
+    }
+
+    /// Exclusão pela interface: um aviso com Desfazer em vez de pedir confirmação.
+    func trashOffering(_ ids: [String]) {
+        guard let undo = trash(ids) else { return }
+        let count = ids.count
+        show(count == 1 ? "Movida para Excluídas" : "\(count) notas movidas para Excluídas", undo: undo)
     }
 
     func newText() -> String? {
@@ -137,9 +186,34 @@ final class Notebook: ObservableObject {
         return success
     }
 
+    /// Digitação: a primeira mudança guarda a versão anterior no histórico; as seguintes ficam na memória
+    /// e vão ao disco juntas, meio segundo depois da última tecla (ou ao sair do app).
     func setField(_ field: WritableKeyPath<Note, String>, in id: String, to value: String, archive: Bool) {
         guard let note = notes[id], !note.deleted, note[keyPath: field] != value else { return }
-        edit(id, archive: archive) { $0[keyPath: field] = value }
+        if archive {
+            flush()
+            edit(id, archive: true) { $0[keyPath: field] = value }
+            return
+        }
+        guard perform({ db in
+            try db.stage(id) { note in
+                note[keyPath: field] = value
+                note.changed()
+            }
+        }) else { return }
+        flushTask?.cancel()
+        flushTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(500))
+            guard !Task.isCancelled else { return }
+            self?.flush()
+        }
+    }
+
+    func flush() {
+        flushTask?.cancel()
+        flushTask = nil
+        guard let ledger, !ledger.staged.isEmpty else { return }
+        if perform({ try $0.flush() }) { scheduleSync() }
     }
 
     func configure(origin: String, token: String, enabled: Bool, review: Bool) -> Bool {
@@ -187,7 +261,8 @@ final class Notebook: ObservableObject {
         provision()
         #endif
         convertExistingTasks()
-        sync()
+        // Voltar ao app logo depois de uma sincronização (Central de Controle, um alerta) não repete o trabalho.
+        if lastSync.map({ Date().timeIntervalSince($0) > 60 }) ?? true { sync() }
         classifyPending()
     }
 
@@ -231,7 +306,7 @@ final class Notebook: ObservableObject {
     /// Categorias padrão, as usadas em alguma nota e as criadas aqui, em ordem alfabética depois das padrão.
     var categories: [NoteCategory] {
         var found = Set<NoteCategory>()
-        for note in notes.values where !note.isTrashed { if let category = note.category { found.insert(category) } }
+        for note in notes.values where !note.isTrashed { if let category = digest(note).category { found.insert(category) } }
         for name in settings.categories ?? [] { if let category = NoteCategory(name) { found.insert(category) } }
         let custom = found.subtracting(NoteCategory.builtIn)
             .sorted { $0.label.localizedStandardCompare($1.label) == .orderedAscending }
@@ -251,21 +326,41 @@ final class Notebook: ObservableObject {
     }
 
     /// Apaga categorias criadas pelo usuário: as notas continuam, só ficam sem categoria.
-    /// As padrão (Tarefas, Registros) não são apagadas. Devolve quantas notas mudaram.
+    /// As padrão (Tarefas, Registros) não são apagadas. Devolve quantas notas mudaram e como desfazer.
     @discardableResult
-    func deleteCategories(_ list: [NoteCategory]) -> Int {
+    func deleteCategories(_ list: [NoteCategory]) -> (count: Int, undo: (@MainActor () -> Void)?) {
         let doomed = Set(list).subtracting(NoteCategory.builtIn)
-        guard !doomed.isEmpty else { return 0 }
-        let ids = notes.values.filter { note in note.category.map(doomed.contains) ?? false }.map(\.id)
-        for id in ids { edit(id) { note in note.set { $0.category = nil } } }
+        guard !doomed.isEmpty else { return (0, nil) }
+        var previous = [String: String]()
+        for note in notes.values {
+            if let category = note.category, doomed.contains(category) { previous[note.id] = note.meta.category }
+        }
+        let names = (settings.categories ?? []).filter { NoteCategory($0).map(doomed.contains) ?? false }
         perform { db in
+            try db.updateAll(Array(previous.keys)) { note in
+                note.set { $0.category = nil }
+                note.changed()
+            }
             try db.configure { settings in
                 settings.categories = settings.categories?.filter { name in
                     NoteCategory(name).map { !doomed.contains($0) } ?? false
                 }
             }
         }
-        return ids.count
+        if !previous.isEmpty { scheduleSync() }
+        let undo: @MainActor () -> Void = { [weak self] in
+            guard let self else { return }
+            self.perform { db in
+                try db.updateAll(Array(previous.keys)) { note in
+                    let old = previous[note.id]
+                    note.set { $0.category = old }
+                    note.changed()
+                }
+                try db.configure { $0.categories = ($0.categories ?? []) + names }
+            }
+            self.scheduleSync()
+        }
+        return (previous.count, undo)
     }
 
     /// Notas à espera do nome de uma categoria nova (nil quando não há pedido).
@@ -312,6 +407,7 @@ final class Notebook: ObservableObject {
     #endif
 
     func background() {
+        flush()
         active = false
         // Com o modo de áudio em segundo plano, a gravação continua com a tela bloqueada.
         if settings.enabled, syncing || notes.values.contains(where: { $0.hasChanges }) {
@@ -356,8 +452,10 @@ final class Notebook: ObservableObject {
                 endBackground()
                 if syncAgain { syncAgain = false; scheduleSync() }
             }
+            flush()
             do {
                 try await Synchronizer.run(ledger) { self.objectWillChange.send() }
+                lastSync = Date()
                 if notes.values.contains(where: { $0.hasChanges }) { syncAgain = true }
                 if manual {
                     let conflicts = notes.values.filter { $0.conflict != nil }.count
@@ -682,5 +780,45 @@ final class BackgroundGrant {
         guard id != .invalid else { return }
         UIApplication.shared.endBackgroundTask(id)
         id = .invalid
+    }
+}
+
+/// O que a lista precisa de cada nota, calculado uma vez por versão da nota.
+struct NoteDigest {
+    struct Stamp: Equatable {
+        let modified: Date
+        let version: Int
+        let rev: Int
+        let body: Int
+        let title: Int
+        let deleted: Bool
+        let voice: Voice.State?
+
+        init(_ note: Note) {
+            modified = note.modified
+            version = note.version
+            rev = note.rev
+            body = note.body.utf8.count
+            title = note.title.utf8.count
+            deleted = note.deleted
+            voice = note.voice?.state
+        }
+    }
+
+    let stamp: Stamp
+    let date: Date
+    let heading: String
+    let gist: String?
+    let category: NoteCategory?
+    let completed: Bool
+
+    init(_ note: Note, stamp: Stamp) {
+        self.stamp = stamp
+        let meta = note.meta
+        date = meta.date ?? note.created
+        heading = note.heading
+        gist = meta.line ?? note.preview
+        category = meta.kind
+        completed = meta.completed != nil
     }
 }

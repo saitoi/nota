@@ -9,12 +9,14 @@ enum Clips {
             .sorted { $0.lastPathComponent < $1.lastPathComponent }
     }
 
+    static func isReadable(_ url: URL) -> Bool {
+        guard let file = try? AVAudioFile(forReading: url) else { return false }
+        return file.length > 0
+    }
+
     static func readable(in folder: URL) throws -> (files: [URL], damaged: Bool) {
         let all = try files(in: folder)
-        let valid = all.filter { url in
-            guard let file = try? AVAudioFile(forReading: url) else { return false }
-            return file.length > 0
-        }
+        let valid = all.filter(isReadable)
         guard !valid.isEmpty else { throw Notice.noSpeech }
         return (valid, valid.count != all.count)
     }
@@ -153,12 +155,20 @@ final class Recorder {
     private var writer: ClipWriter?
     /// Recebe o volume de cada trecho, em dBFS (usado pelo assistente para notar o silêncio).
     var onLevel: (@Sendable (Float) -> Void)?
+    /// Conversa com o assistente: grava e fala na mesma sessão de áudio, sem trocar a cada turno.
+    var conversation = false
 
     func start(in folder: URL, onError: @escaping @Sendable () -> Void) throws {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true,
                                                 attributes: [.protectionKey: FileProtectionType.complete])
         let session = AVAudioSession.sharedInstance()
-        try session.setCategory(.record, mode: .default)
+        if conversation {
+            if session.category != .playAndRecord {
+                try session.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .duckOthers])
+            }
+        } else {
+            try session.setCategory(.record, mode: .default)
+        }
         try session.setActive(true)
         do {
             let input = engine.inputNode
@@ -188,14 +198,16 @@ final class Recorder {
 
     var isRunning: Bool { engine.isRunning }
 
-    func stop() {
+    func stop(deactivate: Bool = true) {
         if let writer {
             engine.stop()
             engine.inputNode.removeTap(onBus: 0)
             writer.finish()
             self.writer = nil
         }
-        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        if deactivate {
+            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        }
     }
 }
 
@@ -221,17 +233,37 @@ final class Playback: NSObject, ObservableObject, AVAudioPlayerDelegate {
         return offsets[index] + (current?.currentTime ?? 0)
     }
 
+    private var loading: Task<Void, Never>?
+
+    /// Abre os trechos fora da thread principal (uma passada só) e então começa a tocar.
     func play(_ folder: URL, note: String, title: String) {
         stop()
-        do {
-            let readable = try Clips.readable(in: folder)
-            issue = readable.damaged ? "Alguns trechos não puderam ser lidos." : nil
-            clips = readable.files
-            var total: TimeInterval = 0
-            offsets = clips.map { url in
-                defer { total += Clips.duration([url]) }
-                return total
+        loading = Task {
+            let scan = await Task.detached(priority: .userInitiated) { () -> (files: [URL], damaged: Bool, offsets: [TimeInterval], total: TimeInterval)? in
+                guard let readable = try? Clips.readable(in: folder) else { return nil }
+                var total: TimeInterval = 0
+                var offsets = [TimeInterval]()
+                for url in readable.files {
+                    offsets.append(total)
+                    total += Clips.duration([url])
+                }
+                return (readable.files, readable.damaged, offsets, total)
+            }.value
+            guard !Task.isCancelled else { return }
+            guard let scan else {
+                issue = "Não foi possível reproduzir o áudio."
+                return
             }
+            begin(scan.files, offsets: scan.offsets, total: scan.total, damaged: scan.damaged, note: note, title: title)
+        }
+    }
+
+    private func begin(_ files: [URL], offsets: [TimeInterval], total: TimeInterval, damaged: Bool,
+                       note: String, title: String) {
+        do {
+            issue = damaged ? "Alguns trechos não puderam ser lidos." : nil
+            clips = files
+            self.offsets = offsets
             duration = total
             let session = AVAudioSession.sharedInstance()
             try session.setCategory(.playback, mode: .spokenAudio)
@@ -284,6 +316,8 @@ final class Playback: NSObject, ObservableObject, AVAudioPlayerDelegate {
     }
 
     func stop() {
+        loading?.cancel()
+        loading = nil
         current?.stop()
         current = nil
         playing = false

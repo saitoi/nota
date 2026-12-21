@@ -160,12 +160,22 @@ struct NoteMeta: Equatable {
     var kind: NoteCategory? { NoteCategory(category) }
 
     static func split(_ body: String) -> (meta: NoteMeta, rest: String) {
-        guard body.hasPrefix("---\n") else { return (NoteMeta(), body) }
+        guard let (meta, start) = locate(body) else { return (NoteMeta(), body) }
+        var rest = body[start...]
+        if rest.hasPrefix("\n") { rest = rest.dropFirst() }
+        return (meta, String(rest))
+    }
+
+    /// Só o cabeçalho, sem copiar o resto do corpo (usado a cada linha da lista).
+    static func header(_ body: String) -> NoteMeta { locate(body)?.0 ?? NoteMeta() }
+
+    private static func locate(_ body: String) -> (NoteMeta, String.Index)? {
+        guard body.hasPrefix("---\n") else { return nil }
         let after = body.dropFirst(4)
         let end: Range<Substring.Index>
         if let range = after.range(of: "\n---\n") { end = range }
         else if after.hasSuffix("\n---") { end = after.index(after.endIndex, offsetBy: -4)..<after.endIndex }
-        else { return (NoteMeta(), body) }
+        else { return nil }
         var meta = NoteMeta()
         for raw in after[..<end.lowerBound].split(separator: "\n", omittingEmptySubsequences: false) {
             let line = String(raw)
@@ -183,9 +193,7 @@ struct NoteMeta: Equatable {
             default: meta.extra.append(line)
             }
         }
-        var rest = after[end.upperBound...]
-        if rest.hasPrefix("\n") { rest = rest.dropFirst() }
-        return (meta, String(rest))
+        return (meta, end.upperBound)
     }
 
     func join(_ rest: String) -> String {
@@ -249,18 +257,20 @@ struct NoteDay: Identifiable {
     let latest: Date
     var notes: [Note]
 
-    static func grouped(_ notes: [Note], calendar: Calendar = .autoupdatingCurrent) -> [NoteDay] {
+    static func grouped(_ notes: [Note], calendar: Calendar = .autoupdatingCurrent,
+                        date: (Note) -> Date = { $0.date }) -> [NoteDay] {
         // Pela criação: editar, resumir ou classificar uma nota não muda o lugar dela na lista.
-        let ordered = notes.sorted {
-            $0.date == $1.date ? $0.id < $1.id : $0.date > $1.date
+        let dated: [(note: Note, when: Date)] = notes.map { (note: $0, when: date($0)) }
+        let ordered = dated.sorted { (lhs: (note: Note, when: Date), rhs: (note: Note, when: Date)) -> Bool in
+            lhs.when == rhs.when ? lhs.note.id < rhs.note.id : lhs.when > rhs.when
         }
         var days = [NoteDay]()
-        for note in ordered {
-            let day = calendar.startOfDay(for: note.date)
+        for (note, when) in ordered {
+            let day = calendar.startOfDay(for: when)
             if days.last?.id == day {
                 days[days.count - 1].notes.append(note)
             } else {
-                days.append(NoteDay(id: day, latest: note.date, notes: [note]))
+                days.append(NoteDay(id: day, latest: when, notes: [note]))
             }
         }
         return days
@@ -320,7 +330,7 @@ struct Note: Identifiable, Codable {
         if let first = lines.first { return first }
         return voice == nil ? "Sem título" : "Nota de voz"
     }
-    var meta: NoteMeta { NoteMeta.split(body).meta }
+    var meta: NoteMeta { NoteMeta.header(body) }
     /// Corpo sem o cabeçalho YAML.
     var content: String { NoteMeta.split(body).rest }
     var category: NoteCategory? { meta.kind }

@@ -15,7 +15,7 @@ TEAM="${NOTA_TEAM:-SUAEQUIPE}"
 DAYS="${RENOVAR_DIAS:-3}"
 STATE="$HOME/Library/Application Support/NotaRenovacao"
 BUILD="$STATE/build"
-APP="$BUILD/Build/Products/Debug-iphoneos/Nota.app"
+APP="$BUILD/Build/Products/Release-iphoneos/Nota.app"
 mkdir -p "$STATE"
 
 log() { echo "$(date '+%Y-%m-%d %H:%M:%S') $*"; }
@@ -41,7 +41,7 @@ if ! xcrun devicectl device info details --device "$DEVICE" >/dev/null 2>&1; the
 fi
 
 log "Construindo o Nota…"
-if ! xcodebuild -project "$ROOT/ios/Nota.xcodeproj" -scheme Nota -configuration Debug \
+if ! xcodebuild -project "$ROOT/ios/Nota.xcodeproj" -scheme Nota -configuration Release \
      -destination "id=$DEVICE" -derivedDataPath "$BUILD" DEVELOPMENT_TEAM="$TEAM" \
      -allowProvisioningUpdates build > "$STATE/ultimo-build.log" 2>&1; then
   log "Falha na construção. Veja $STATE/ultimo-build.log"

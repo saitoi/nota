@@ -220,7 +220,11 @@ enum MediaSync {
     nonisolated static func items(in folder: URL) -> [Item] {
         var items = [Item]()
         let manager = FileManager.default
-        if let clips = try? Clips.readable(in: folder).files, !clips.isEmpty {
+        // Só a listagem da pasta (nome e tamanho): abrir cada trecho de áudio a cada sincronização custa caro.
+        let clips = ((try? Clips.files(in: folder)) ?? []).filter {
+            ((try? $0.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0) > 0
+        }
+        if !clips.isEmpty {
             let signature = clips.map { url in
                 let size = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
                 return url.lastPathComponent + ":" + String(size)
@@ -265,7 +269,9 @@ enum MediaSync {
                 defer { try? FileManager.default.removeItem(at: scratch) }
                 let (file, sha) = try await Task.detached(priority: .utility) { () throws -> (URL, String) in
                     if let file = item.file { return (file, try digest(file: file)) }
-                    try Clips.compress(item.clips, to: scratch)
+                    let readable = item.clips.filter(Clips.isReadable)
+                    guard !readable.isEmpty else { throw Notice.noSpeech }
+                    try Clips.compress(readable, to: scratch)
                     return (scratch, try digest(file: scratch))
                 }.value
                 try await api.upload(file, as: item.name, of: id, sha256: sha)

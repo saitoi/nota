@@ -209,6 +209,35 @@ final class Ledger {
         notes[id] = next
     }
 
+    /// Altera várias notas numa única transação (uma gravação no disco).
+    func updateAll(_ ids: [String], _ change: (inout Note) throws -> Void) throws {
+        var next = [String: Note]()
+        for id in ids {
+            guard var note = notes[id] else { continue }
+            try change(&note)
+            next[id] = note
+        }
+        guard !next.isEmpty else { return }
+        try db.transaction { for note in next.values { try write(note) } }
+        for (id, note) in next { notes[id] = note }
+    }
+
+    /// Edição de digitação: muda só a memória; flush grava tudo de uma vez.
+    private(set) var staged = Set<String>()
+
+    func stage(_ id: String, _ change: (inout Note) throws -> Void) throws {
+        guard var note = notes[id] else { throw Notice.storage }
+        try change(&note)
+        notes[id] = note
+        staged.insert(id)
+    }
+
+    func flush() throws {
+        guard !staged.isEmpty else { return }
+        try db.transaction { for id in staged { if let note = notes[id] { try write(note) } } }
+        staged.removeAll()
+    }
+
     func prepare(_ id: String) throws -> Operation? {
         guard let note = notes[id], !note.unconfirmed, note.conflict == nil else { return nil }
         if let op = note.sending { return op }

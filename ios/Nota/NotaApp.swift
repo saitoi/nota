@@ -15,6 +15,32 @@ struct NotaApp: App {
     }
 }
 
+/// Só para comparar propostas visuais em capturas (NOTA_VARIANT=B no simulador). Sempre falso fora do Debug.
+enum DesignVariant {
+    static var alternative: Bool {
+        #if DEBUG
+        ProcessInfo.processInfo.environment["NOTA_VARIANT"] == "B"
+        #else
+        false
+        #endif
+    }
+}
+
+/// Barra inferior: só os botões de vidro sobre a lista (A) ou com a borda suave do iOS 26 por baixo (B).
+private struct BottomBar<Bar: View>: ViewModifier {
+    @ViewBuilder let bar: () -> Bar
+
+    func body(content: Content) -> some View {
+        if DesignVariant.alternative {
+            content
+                .scrollEdgeEffectStyle(.soft, for: .bottom)
+                .safeAreaBar(edge: .bottom, spacing: 0) { GlassEffectContainer(spacing: 12) { bar() } }
+        } else {
+            content.safeAreaInset(edge: .bottom, spacing: 0) { bar() }
+        }
+    }
+}
+
 enum Screen: Hashable {
     case edit(String)
     case settings
@@ -32,14 +58,10 @@ struct Home: View {
     @EnvironmentObject private var player: Playback
     @State private var path = [Screen]()
     @State private var search = ""
-    /// Busca ativa (campo focado) e se a barra de busca deve existir mesmo com poucas notas.
-    @State private var searching = false
-    @FocusState private var searchFocus: Bool
-    @State private var searchForced = false
-    /// Puxar a lista para baixo além do topo (como para atualizar) arma a busca, que abre quando o dedo solta.
-    @State private var pullArmed = false
-    @State private var scrollPhase = ScrollPhase.idle
-    @StateObject private var assistant = Assistant()
+    /// O texto buscado, aplicado um instante depois da última tecla.
+    @State private var query = ""
+    /// Guardado sem observar: só o painel do assistente se redesenha enquanto ele ouve.
+    @State private var assistant = Assistant()
     @State private var talking = false
     @State private var filter: NoteCategory?
     /// Notas marcadas para exportar; nil fora do modo de seleção.
@@ -49,15 +71,29 @@ struct Home: View {
 
     private var capturing: Bool { book.recordingID != nil }
     private var selecting: Bool { selection != nil }
-    private var visible: [Note] { book.notes.values.filter { !$0.isTrashed } }
-    private var notes: [Note] {
-        visible.filter {
-            (filter == nil || $0.category == filter) &&
-            (search.isEmpty || $0.title.localizedStandardContains(search)
-             || $0.body.localizedStandardContains(search))
-        }
+    /// Notas da lista, calculadas uma vez por desenho da tela.
+    private struct Shown {
+        let notes: [Note]
+        let days: [NoteDay]
+        /// Categorias com alguma nota (para o filtro), mais a escolhida.
+        let used: [NoteCategory]
     }
-    private var categorized: Bool { visible.contains { $0.category != nil } }
+
+    private func shown() -> Shown {
+        var notes = [Note]()
+        var used = Set<NoteCategory>()
+        for note in book.notes.values where !note.isTrashed {
+            let digest = book.digest(note)
+            if let category = digest.category { used.insert(category) }
+            guard filter == nil || digest.category == filter else { continue }
+            if !query.isEmpty, !note.title.localizedStandardContains(query),
+               !note.body.localizedStandardContains(query) { continue }
+            notes.append(note)
+        }
+        if let filter { used.insert(filter) }
+        let days = NoteDay.grouped(notes, calendar: localCalendar) { book.digest($0).date }
+        return Shown(notes: notes, days: days, used: book.categories.filter(used.contains))
+    }
     private var localCalendar: Calendar {
         var value = calendar
         value.timeZone = timeZone
@@ -69,21 +105,19 @@ struct Home: View {
     }
 
     var body: some View {
-        NavigationStack(path: $path) {
+        let shown = shown()
+        let notes = shown.notes
+        return NavigationStack(path: $path) {
             Group {
                 if book.ledger == nil {
                     ContentUnavailableView {
-                        Label("Banco indisponível", systemImage: "lock")
+                        Label("Não foi possível abrir suas notas", systemImage: "lock")
                     } actions: {
                         Button("Tentar novamente") { book.open() }
                     }
-                } else if notes.count > 4 || !search.isEmpty || searchForced {
-                    list.searchable(text: $search, isPresented: $searching,
-                                    placement: .navigationBarDrawer(displayMode: .automatic),
-                                    prompt: "Buscar notas")
-                        .searchFocused($searchFocus)
                 } else {
-                    list
+                    list(shown).searchable(text: $search, placement: .navigationBarDrawer(displayMode: .automatic),
+                                           prompt: "Buscar notas")
                 }
             }
             .navigationBarTitleDisplayMode(.inline)
@@ -96,12 +130,20 @@ struct Home: View {
                             }
                         }
                     }
-                } else if categorized {
+                    ToolbarItem(placement: .principal) {
+                        let count = selection?.count ?? 0
+                        Text(count == 0 ? "Selecione notas" : count == 1 ? "1 selecionada" : "\(count) selecionadas")
+                            .font(.headline)
+                            .monospacedDigit()
+                            .contentTransition(.numericText())
+                            .animation(.snappy, value: count)
+                    }
+                } else {
                     ToolbarItem(placement: .principal) {
                         Menu {
                             Picker("Categoria", selection: $filter.animation(.snappy)) {
                                 Label("Todas", systemImage: "tray.full").tag(NoteCategory?.none)
-                                ForEach(book.categories) { category in
+                                ForEach(shown.used) { category in
                                     Label(category.label, systemImage: category.symbol).tag(NoteCategory?.some(category))
                                 }
                             }
@@ -119,10 +161,10 @@ struct Home: View {
                     }
                 }
             }
-            .safeAreaInset(edge: .bottom, spacing: 0) {
+            .modifier(BottomBar {
                 if book.ledger != nil {
                     if selecting {
-                        selectionBar
+                        selectionBar(notes)
                     } else if talking {
                         AssistantPanel(assistant: assistant) { id in
                             if path.last != .edit(id) { path.append(.edit(id)) }
@@ -132,10 +174,10 @@ struct Home: View {
                         }
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                     } else {
-                        controls.transition(.opacity)
+                        controls(notes).transition(.opacity)
                     }
                 }
-            }
+            })
             .navigationDestination(for: Screen.self) { screen in
                 switch screen {
                 case .edit(let id): Editor(id: id)
@@ -156,11 +198,15 @@ struct Home: View {
         }
         .overlay(alignment: .bottom) { toast }
         .modifier(NewCategoryPrompt())
-        .onChange(of: book.categories) { _, all in
+        .onChange(of: shown.used) { _, all in
             if let current = filter, !all.contains(current) { filter = nil }
         }
-        .onChange(of: searching) { _, active in
-            if !active && search.isEmpty { searchForced = false }
+        .task(id: search) {
+            // Busca com uma pausa curta entre teclas, para não filtrar tudo a cada letra.
+            guard !search.isEmpty else { query = ""; return }
+            try? await Task.sleep(for: .milliseconds(150))
+            guard !Task.isCancelled else { return }
+            query = search
         }
         .animation(.snappy, value: book.toast)
         #if DEBUG
@@ -215,8 +261,8 @@ struct Home: View {
 
     // MARK: Lista
 
-    private var list: some View {
-        let days = NoteDay.grouped(notes, calendar: localCalendar)
+    private func list(_ shown: Shown) -> some View {
+        let days = shown.days
         return ScrollViewReader { proxy in
             List {
                 ForEach(days) { day in
@@ -236,22 +282,6 @@ struct Home: View {
             }
             .listStyle(.plain)
             .scrollDismissesKeyboard(.interactively)
-            .onScrollGeometryChange(for: CGFloat.self) { geometry in
-                // Quanto a lista foi puxada para baixo além do topo (o gesto de atualizar).
-                -(geometry.contentOffset.y + geometry.contentInsets.top)
-            } action: { _, pull in
-                guard scrollPhase == .interacting else { return }
-                if pull < 35 { pullArmed = false }
-                if pull > 60, !selecting, !searching, book.ledger != nil { pullArmed = true }
-            }
-            .onScrollPhaseChange { old, new in
-                scrollPhase = new
-                if old == .interacting, new != .interacting, pullArmed {
-                    pullArmed = false
-                    openSearch()
-                }
-            }
-            .sensoryFeedback(.impact(weight: .light), trigger: pullArmed) { _, armed in armed }
             .animation(.snappy, value: days.flatMap { $0.notes.map(\.id) })
             .onChange(of: book.recordingID) { _, id in
                 // A nota que começou a ser gravada aparece no topo da lista.
@@ -259,25 +289,19 @@ struct Home: View {
                 withAnimation(.snappy) { proxy.scrollTo(id, anchor: .top) }
             }
             .overlay {
-                if notes.isEmpty && !search.isEmpty {
-                    ContentUnavailableView.search(text: search)
+                if shown.notes.isEmpty && !query.isEmpty {
+                    ContentUnavailableView.search(text: query)
                 }
             }
         }
     }
 
-    private func openSearch() {
-        searchForced = true
-        Task { @MainActor in
-            // Espera a lista voltar do repique antes de focar o campo.
-            try? await Task.sleep(for: .milliseconds(250))
-            withAnimation(.snappy) { searching = true }
-            searchFocus = true
-        }
-    }
-
     private func noteRow(_ note: Note) -> NoteRow {
-        NoteRow(note: note, time: note.date.formatted(timeFormat),
+        let digest = book.digest(note)
+        return NoteRow(note: note, digest: digest, time: digest.date.formatted(timeFormat),
+                complete: digest.category == .tarefa && selection == nil ? {
+                    withAnimation(.snappy) { book.setCompleted(!digest.completed, of: note.id) }
+                } : nil,
                 recordingSince: book.recordingID == note.id ? book.started : nil,
                 reviewing: book.reviewing.contains(note.id) || book.adding.contains(note.id),
                 summarizing: book.summarizing.contains(note.id))
@@ -308,11 +332,11 @@ struct Home: View {
                 .navigationLinkIndicatorVisibility(.hidden)
                 .id(note.id)
                 .swipeActions(edge: .leading, allowsFullSwipe: true) {
-                    if note.category == .tarefa { completeButton(note) } else { trashButton(note) }
+                    if book.digest(note).category == .tarefa { completeButton(note) }
                 }
                 .swipeActions(edge: .trailing, allowsFullSwipe: true) { trashButton(note) }
                 .contextMenu {
-                    if note.category == .tarefa { completeButton(note) }
+                    if book.digest(note).category == .tarefa { completeButton(note) }
                     Button("Selecionar", systemImage: "checkmark.circle") {
                         withAnimation(.snappy) { selection = [note.id] }
                     }
@@ -324,13 +348,13 @@ struct Home: View {
     }
 
     private func completeButton(_ note: Note) -> some View {
-        Button {
-            withAnimation(.snappy) { book.setCompleted(!note.isCompleted, of: note.id) }
+        let done = book.digest(note).completed
+        return Button {
+            withAnimation(.snappy) { book.setCompleted(!done, of: note.id) }
         } label: {
-            Label(note.isCompleted ? "Reabrir" : "Concluir",
-                  systemImage: note.isCompleted ? "arrow.uturn.backward" : "checkmark")
+            Label(done ? "Reabrir" : "Concluir", systemImage: done ? "arrow.uturn.backward" : "checkmark")
         }
-        .tint(.green)
+        .tint(.accentColor)
     }
 
     private func export(_ ids: [String]) {
@@ -351,8 +375,9 @@ struct Home: View {
         }
     }
 
-    private var selectionBar: some View {
-        HStack(spacing: 12) {
+    private func selectionBar(_ notes: [Note]) -> some View {
+        let chosen = Array(selection ?? [])
+        return HStack(spacing: 12) {
             Button {
                 withAnimation(.snappy) { selection = nil }
             } label: {
@@ -365,35 +390,33 @@ struct Home: View {
             .foregroundStyle(.primary)
             .accessibilityLabel("Cancelar seleção")
             Spacer(minLength: 0)
-            Text(selection?.isEmpty == false ? "\(selection?.count ?? 0) selecionada(s)" : "Toque nas notas")
-                .font(.subheadline.weight(.medium))
-                .foregroundStyle(.secondary)
-                .contentTransition(.numericText())
-            Spacer(minLength: 0)
             Menu {
-                CategoryPicker(ids: Array(selection ?? []))
+                Menu("Categoria", systemImage: "tag") { CategoryPicker(ids: chosen) }
+                Button("Exportar em ZIP", systemImage: "square.and.arrow.up") { export(chosen) }
             } label: {
-                Image(systemName: "tag")
-                    .font(.title3.weight(.semibold))
-                    .frame(width: 50, height: 50)
+                Group {
+                    if exporting { ProgressView() } else { Image(systemName: "ellipsis").font(.title3.weight(.semibold)) }
+                }
+                .frame(width: 50, height: 50)
             }
             .buttonStyle(.glass)
             .buttonBorderShape(.circle)
             .foregroundStyle(.primary)
-            .disabled(selection?.isEmpty != false)
-            .accessibilityLabel("Categoria das selecionadas")
-            Button {
-                export(Array(selection ?? []))
-            } label: {
-                Group {
-                    if exporting { ProgressView() } else { Image(systemName: "square.and.arrow.up").font(.title2) }
+            .disabled(chosen.isEmpty || exporting)
+            .accessibilityLabel("Mais ações com as selecionadas")
+            Button(role: .destructive) {
+                withAnimation(.snappy) {
+                    book.trashOffering(chosen)
+                    selection = nil
                 }
-                .frame(width: 58, height: 58)
+            } label: {
+                Image(systemName: "trash").font(.title2).foregroundStyle(.white).frame(width: 58, height: 58)
             }
             .buttonStyle(.glassProminent)
             .buttonBorderShape(.circle)
-            .disabled(selection?.isEmpty != false || exporting)
-            .accessibilityLabel("Exportar em ZIP")
+            .tint(.red)
+            .disabled(chosen.isEmpty)
+            .accessibilityLabel("Excluir as selecionadas")
         }
         .padding(.horizontal, 20)
         .padding(.vertical, 12)
@@ -402,7 +425,7 @@ struct Home: View {
 
     private func trashButton(_ note: Note) -> some View {
         Button(role: .destructive) {
-            withAnimation(.snappy) { book.trash(note.id) }
+            withAnimation(.snappy) { book.trashOffering([note.id]) }
         } label: {
             Label("Excluir", systemImage: "trash")
         }
@@ -411,7 +434,7 @@ struct Home: View {
 
     // MARK: Barra inferior
 
-    private var options: some View {
+    private func options(_ notes: [Note]) -> some View {
         Menu {
             Button("Selecionar notas", systemImage: "checkmark.circle") {
                 withAnimation(.snappy) { selection = [] }
@@ -469,10 +492,10 @@ struct Home: View {
         .accessibilityHint("Move a gravação para Excluídas.")
     }
 
-    private var controls: some View {
+    private func controls(_ notes: [Note]) -> some View {
         HStack(spacing: 12) {
             Group {
-                if capturing { discard } else { options }
+                if capturing { discard } else { options(notes) }
             }
             .transition(.scale(scale: 0.6).combined(with: .opacity))
             Spacer(minLength: 0)
@@ -531,11 +554,20 @@ struct Home: View {
     @ViewBuilder
     private var toast: some View {
         if let message = book.toast {
-            Text(message)
-                .font(.subheadline)
-                .padding(.horizontal, 16)
-                .padding(.vertical, 10)
-                .glassEffect(.regular, in: .capsule)
+            HStack(spacing: 14) {
+                Text(message.text).font(.subheadline)
+                if let undo = message.undo {
+                    Button("Desfazer") {
+                        undo()
+                        book.dismissToast()
+                    }
+                    .font(.subheadline.weight(.semibold))
+                    .tint(.accentColor)
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
+            .glassEffect(.regular.interactive(), in: .capsule)
                 .padding(.bottom, 96)
                 .transition(.move(edge: .bottom).combined(with: .opacity))
                 .accessibilityAddTraits(.updatesFrequently)
@@ -545,7 +577,10 @@ struct Home: View {
 
 private struct NoteRow: View {
     let note: Note
+    let digest: NoteDigest
     var time: String?
+    /// Nas tarefas: um círculo à direita conclui ou reabre direto na lista.
+    var complete: (() -> Void)?
     let recordingSince: Date?
     let reviewing: Bool
     let summarizing: Bool
@@ -566,6 +601,27 @@ private struct NoteRow: View {
     }
 
     var body: some View {
+        HStack(spacing: 6) {
+            content
+            if let complete, recordingSince == nil {
+                Button(action: complete) {
+                    Image(systemName: digest.completed ? "checkmark.circle.fill" : "circle")
+                        .font(.title3)
+                        .foregroundStyle(digest.completed ? Color.accentColor : Color.secondary)
+                        .contentTransition(.symbolEffect(.replace))
+                        .frame(width: 44, height: 44)
+                        .contentShape(.rect)
+                }
+                .buttonStyle(.borderless)
+                .padding(.trailing, -10)
+                .sensoryFeedback(.success, trigger: digest.completed) { _, done in done }
+                .accessibilityLabel(digest.completed ? "Reabrir \(digest.heading)" : "Concluir \(digest.heading)")
+            }
+        }
+        .animation(.snappy, value: recordingSince)
+    }
+
+    private var content: some View {
         VStack(alignment: .leading, spacing: 3) {
             if let since = recordingSince {
                 HStack(spacing: 8) {
@@ -578,21 +634,15 @@ private struct NoteRow: View {
                 .transition(.opacity)
             } else {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text(verbatim: note.heading).font(.headline).lineLimit(1)
-                        .strikethrough(note.isCompleted)
-                        .foregroundStyle(note.isCompleted ? .secondary : .primary)
+                    Text(verbatim: digest.heading).font(.headline).lineLimit(1)
+                        .strikethrough(digest.completed)
+                        .foregroundStyle(digest.completed ? .secondary : .primary)
                     Spacer(minLength: 4)
-                    if note.category == .tarefa {
-                        Image(systemName: note.isCompleted ? "checkmark.circle.fill" : "checklist")
-                            .font(.caption)
-                            .foregroundStyle(note.isCompleted ? Color.green : Color.secondary)
-                            .accessibilityLabel(note.isCompleted ? "Tarefa concluída" : "Tarefa")
-                    }
                     if let time {
                         Text(time).font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
                     }
                 }
-                if let gist = note.gist {
+                if let gist = digest.gist {
                     Text(verbatim: gist).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
                 }
             }
@@ -601,8 +651,7 @@ private struct NoteRow: View {
             }
         }
         .padding(.vertical, 4)
-        .frame(minHeight: 44, alignment: .leading)
-        .animation(.snappy, value: recordingSince)
+        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
         .accessibilityElement(children: .combine)
     }
 }
@@ -613,7 +662,8 @@ private struct TrashView: View {
     var body: some View {
         List(book.notes.values.filter { $0.isTrashed }.sorted { $0.modified > $1.modified }) { note in
             NavigationLink(value: Screen.edit(note.id)) {
-                NoteRow(note: note, time: note.date.formatted(date: .abbreviated, time: .shortened),
+                NoteRow(note: note, digest: book.digest(note),
+                        time: book.digest(note).date.formatted(date: .abbreviated, time: .shortened),
                         recordingSince: nil, reviewing: false, summarizing: false)
             }
             .navigationLinkIndicatorVisibility(.hidden)

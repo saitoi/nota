@@ -91,7 +91,9 @@ struct CategoriesView: View {
         .confirmationDialog(title, isPresented: Binding(get: { confirming != nil }, set: { if !$0 { confirming = nil } }),
                             titleVisibility: .visible) {
             Button("Apagar", role: .destructive) {
-                book.deleteCategories(confirming ?? [])
+                let list = confirming ?? []
+                let (_, undo) = book.deleteCategories(list)
+                book.show(list.count == 1 ? "Categoria \(list[0].label) apagada" : "\(list.count) categorias apagadas", undo: undo)
                 selection.removeAll()
                 confirming = nil
                 withAnimation { editMode?.wrappedValue = .inactive }

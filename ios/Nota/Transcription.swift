@@ -66,22 +66,76 @@ import whisper
 
 private actor EmbeddedWhisper {
     static let shared = EmbeddedWhisper()
+    /// O modelo (~550 MB) fica carregado enquanto o assistente está aberto e por um minuto depois do
+    /// último uso; cada transcrição tem o próprio estado, então um pedido ao assistente pode passar
+    /// entre dois lotes de uma nota longa.
+    private var context: OpaquePointer?
+    private var loaded: URL?
+    private var users = 0
+    private var pins = 0
+    private var release: Task<Void, Never>?
 
-    func transcribe(_ folder: URL, model: URL) throws -> (text: String, damaged: Bool) {
+    private func load(_ model: URL) throws -> OpaquePointer {
+        release?.cancel()
+        release = nil
+        if let context, loaded == model { return context }
+        if let context { whisper_free(context) }
         whisper_log_set({ _, _, _ in }, nil)
         var configuration = whisper_context_default_params()
         #if targetEnvironment(simulator)
         configuration.use_gpu = false
         #endif
-        guard let context = whisper_init_from_file_with_params(model.path, configuration) else {
+        guard let fresh = whisper_init_from_file_with_params(model.path, configuration) else {
             throw Notice("Não foi possível carregar o modelo Whisper local.")
         }
-        defer { whisper_free(context) }
+        context = fresh
+        loaded = model
+        return fresh
+    }
+
+    private func idle() {
+        guard users == 0, pins == 0, context != nil else { return }
+        release?.cancel()
+        release = Task {
+            try? await Task.sleep(for: .seconds(60))
+            guard !Task.isCancelled else { return }
+            self.unload()
+        }
+    }
+
+    private func unload() {
+        guard users == 0, pins == 0, let context else { return }
+        whisper_free(context)
+        self.context = nil
+        loaded = nil
+    }
+
+    func pin(_ on: Bool, model: URL) {
+        if on {
+            pins += 1
+            _ = try? load(model)
+        } else {
+            pins = max(0, pins - 1)
+            idle()
+        }
+    }
+
+    func transcribe(_ folder: URL, model: URL, command: Bool) async throws -> (text: String, damaged: Bool) {
+        let context = try load(model)
+        users += 1
+        defer {
+            users -= 1
+            idle()
+        }
+        guard let state = whisper_init_state(context) else {
+            throw Notice("Não foi possível preparar a transcrição local.")
+        }
+        defer { whisper_free_state(state) }
         let clips = try Clips.readable(in: folder)
         var samples = [Float]()
         var transcript = ""
         var first = true
-        func recognize(_ count: Int) throws {
+        func recognize(_ count: Int) async throws {
             guard count > 0 else { return }
             defer { samples.removeFirst(count) }
             if WhisperBatch.silent(samples[..<count]) { return }
@@ -94,28 +148,31 @@ private actor EmbeddedWhisper {
             parameters.translate = false
             parameters.suppress_nst = true
             // Mantém o texto do lote anterior como contexto, para frases cortadas entre lotes.
-            parameters.no_context = false
+            parameters.no_context = command
             parameters.n_threads = Int32(max(1, min(4, ProcessInfo.processInfo.processorCount - 2)))
             // O prompt inicial orienta pontuação e grafia do português do Brasil.
-            let prompt = first ? "Nota pessoal ditada em português do Brasil, com pontuação." : ""
+            let prompt = first ? (command ? "Pedido ao assistente de notas, em português do Brasil."
+                                          : "Nota pessoal ditada em português do Brasil, com pontuação.") : ""
             first = false
             let status = "pt".withCString { language in
                 prompt.withCString { initial in
                     parameters.language = language
                     parameters.initial_prompt = prompt.isEmpty ? nil : initial
                     return samples.withUnsafeBufferPointer { buffer in
-                        whisper_full(context, parameters, buffer.baseAddress, Int32(count))
+                        whisper_full_with_state(context, state, parameters, buffer.baseAddress, Int32(count))
                     }
                 }
             }
             guard status == 0 else { throw Notice("A transcrição local foi interrompida. O áudio foi preservado.") }
-            for segment in 0..<whisper_full_n_segments(context) {
-                guard whisper_full_get_segment_no_speech_prob(context, segment) < 0.8,
-                      let text = whisper_full_get_segment_text(context, segment) else { continue }
+            for segment in 0..<whisper_full_n_segments_from_state(state) {
+                guard whisper_full_get_segment_no_speech_prob_from_state(state, segment) < 0.8,
+                      let text = whisper_full_get_segment_text_from_state(state, segment) else { continue }
                 transcript += String(cString: text)
             }
             // Cada lote termina numa pausa; vira um parágrafo.
             transcript += "\n"
+            // Deixa passar um pedido ao assistente que esteja esperando.
+            await Task.yield()
         }
         for clip in clips.files {
             try Task.checkCancellation()
@@ -142,9 +199,9 @@ private actor EmbeddedWhisper {
                 throw Notice("Não foi possível converter o áudio. Os trechos originais estão preservados.")
             }
             samples.append(contentsOf: UnsafeBufferPointer(start: channel, count: Int(output.frameLength)))
-            while samples.count > WhisperBatch.limit { try recognize(WhisperBatch.cut(samples)) }
+            while samples.count > WhisperBatch.limit { try await recognize(WhisperBatch.cut(samples)) }
         }
-        try recognize(samples.count)
+        try await recognize(samples.count)
         let text = WhisperBatch.clean(transcript).trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { throw Notice.noSpeech }
         return (text, clips.damaged)
@@ -254,10 +311,19 @@ enum LocalSpeech {
         return "\(engine.name) em pt-BR disponível no aparelho."
     }
 
-    static func transcribe(_ folder: URL) async throws -> (text: String, damaged: Bool) {
+    /// Mantém o Whisper na memória enquanto o assistente está aberto (o pedido seguinte não recarrega o modelo).
+    static func keepLoaded(_ on: Bool) {
+        #if canImport(whisper)
+        guard let model = bundledWhisper else { return }
+        Task(priority: on ? .userInitiated : .utility) { await EmbeddedWhisper.shared.pin(on, model: model) }
+        #endif
+    }
+
+    /// command: pedido curto ao assistente (sem contexto entre lotes, com prioridade).
+    static func transcribe(_ folder: URL, command: Bool = false) async throws -> (text: String, damaged: Bool) {
         #if canImport(whisper)
         if let model = bundledWhisper {
-            return try await EmbeddedWhisper.shared.transcribe(folder, model: model)
+            return try await EmbeddedWhisper.shared.transcribe(folder, model: model, command: command)
         }
         #endif
         let engine = try await choose()

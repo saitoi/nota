@@ -28,7 +28,7 @@ private enum Panel: Int, Identifiable {
 }
 
 private enum Confirm: Int, Identifiable {
-    case audio, trash
+    case audio
     var id: Int { rawValue }
 }
 
@@ -121,6 +121,7 @@ struct Editor: View {
         .onAppear {
             if let note = book.notes[id], note.isEmpty, !note.deleted, note.voice == nil { editing = true }
         }
+        .onDisappear { book.flush() }
         .onChange(of: focus) { _, focused in
             if !focused { withAnimation(.snappy) { editing = false } }
         }
@@ -166,7 +167,13 @@ struct Editor: View {
                         .foregroundStyle(note.isCompleted ? .secondary : .primary)
                         .disabled(note.deleted)
                 }
-                if summarized {
+                if summarized && DesignVariant.alternative {
+                    Picker("Mostrar", selection: $showTranscript.animation(.snappy)) {
+                        Text("Resumo").tag(false)
+                        Text("Transcrição").tag(true)
+                    }
+                    .pickerStyle(.segmented)
+                } else if summarized {
                     Text(showTranscript ? "Transcrição" : "Resumo")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(.secondary)
@@ -273,7 +280,7 @@ struct Editor: View {
                         .buttonBorderShape(.circle)
                         .accessibilityLabel(current && player.playing ? "Pausar áudio" : "Ouvir gravação")
                     }
-                    if summarized {
+                    if summarized && !DesignVariant.alternative {
                         Button {
                             withAnimation(.snappy) { showTranscript.toggle() }
                         } label: {
@@ -406,7 +413,11 @@ struct Editor: View {
                 Button("Apagar áudio", systemImage: "waveform.slash", role: .destructive) { confirm = .audio }
             }
             if !note.deleted && note.conflict == nil {
-                Button("Excluir nota", systemImage: "trash", role: .destructive) { confirm = .trash }
+                Button("Excluir nota", systemImage: "trash", role: .destructive) {
+                    // Sem pergunta: a lista mostra "Movida para Excluídas · Desfazer".
+                    book.trashOffering([id])
+                    dismiss()
+                }
             }
         } label: {
             Image(systemName: "ellipsis").frame(minWidth: 44, minHeight: 44)
@@ -423,12 +434,6 @@ struct Editor: View {
                 if player.noteID == id { player.stop() }
                 book.discardAudio(id)
             }, secondaryButton: .cancel())
-        case .trash:
-            return Alert(title: Text("Mover para Excluídas?"),
-                         message: Text("Você poderá recuperar a nota. O áudio local será mantido."),
-                         primaryButton: .destructive(Text("Excluir")) {
-                if book.edit(id, { $0.deleted = true }) { dismiss() }
-            }, secondaryButton: .cancel())
         }
     }
 }
@@ -439,7 +444,9 @@ struct MarkdownView: View {
     /// Pasta da nota, de onde vêm as imagens referenciadas por caminho relativo.
     var base: URL?
     var onToggle: ((Int) -> Void)?
-    @ScaledMetric(relativeTo: .body) private var dot: CGFloat = 7
+    @ScaledMetric(relativeTo: .body) private var dot: CGFloat = 5
+    /// Coluna única para bolinhas e caixas de marcar, para o texto começar sempre no mesmo ponto.
+    @ScaledMetric(relativeTo: .body) private var column: CGFloat = 22
 
     var body: some View {
         let blocks = MarkdownBlock.parse(text)
@@ -477,7 +484,7 @@ struct MarkdownView: View {
                 .foregroundStyle(.secondary)
                 // Centro da bolinha na altura das minúsculas.
                 .alignmentGuide(.firstTextBaseline) { $0[.bottom] + dot * 0.35 }
-                .frame(width: dot * 3)
+                .frame(width: column)
                 inline(value)
             }
             .padding(.leading, CGFloat(level) * 20)
@@ -493,14 +500,21 @@ struct MarkdownView: View {
                     Image(systemName: done ? "checkmark.circle.fill" : "circle")
                         .foregroundStyle(done ? Color.accentColor : Color.secondary)
                         .contentTransition(.symbolEffect(.replace))
+                        .frame(width: column)
+                        // Área de toque de ~44 pt sem afastar as linhas.
+                        .padding(11).contentShape(.rect).padding(-11)
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel(done ? "Concluída" : "Pendente")
                 inline(value)
                     .strikethrough(done)
                     .foregroundStyle(done ? .secondary : .primary)
             }
-            .padding(.leading, CGFloat(level) * 18)
+            .padding(.leading, CGFloat(level) * 20)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(Text(verbatim: value))
+            .accessibilityValue(done ? "Concluída" : "Pendente")
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction { onToggle?(line) }
         case .paragraph(let value):
             inline(value)
         case .image(let description, let path):

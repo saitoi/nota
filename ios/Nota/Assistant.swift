@@ -11,9 +11,21 @@ final class Assistant: ObservableObject {
         enum Kind { case user, reply, action, problem }
         let id = UUID()
         let kind: Kind
-        let text: String
+        var text: String
         var noteID: String?
+        /// Exclusões trazem como desfazer (botão no balão ou o pedido "desfaz").
+        var undo: (@MainActor () -> Void)?
+
+        static func == (lhs: Message, rhs: Message) -> Bool {
+            lhs.id == rhs.id && lhs.text == rhs.text && (lhs.undo == nil) == (rhs.undo == nil)
+        }
     }
+
+    /// Volume do microfone, à parte: só as barras de voz se redesenham a cada trecho de áudio.
+    final class Meter: ObservableObject {
+        @Published var level: Float = 0
+    }
+    let meter = Meter()
 
     @Published private(set) var messages = [Message]()
     @Published private(set) var busy = false
@@ -22,8 +34,6 @@ final class Assistant: ObservableObject {
     @Published private(set) var transcribing = false
     @Published private(set) var listeningSince = Date()
     @Published private(set) var speaking = false
-    /// Volume do microfone de 0 a 1, para a onda na tela.
-    @Published private(set) var level: Float = 0
     /// O painel está aberto: depois de cada resposta falada, volta a ouvir.
     var conversing = false
     private var recorder: Recorder?
@@ -66,8 +76,20 @@ final class Assistant: ObservableObject {
         return parts.joined(separator: " · ")
     }
 
-    func log(_ text: String, note: String? = nil) {
-        messages.append(Message(kind: .action, text: text, noteID: note))
+    func log(_ text: String, note: String? = nil, undo: (@MainActor () -> Void)? = nil) {
+        messages.append(Message(kind: .action, text: text, noteID: note, undo: undo))
+    }
+
+    /// Desfaz uma exclusão (a última, sem argumento). Devolve o que foi desfeito.
+    @discardableResult
+    func undo(_ id: UUID? = nil) -> String? {
+        guard let index = messages.lastIndex(where: { $0.undo != nil && (id == nil || $0.id == id) }),
+              let action = messages[index].undo else { return nil }
+        action()
+        let text = messages[index].text
+        messages[index].undo = nil
+        messages[index].text = "Desfeito · " + text
+        return text
     }
 
     // MARK: Conversa
@@ -89,7 +111,7 @@ final class Assistant: ObservableObject {
             FindNotes(assistant: self), ListNotes(assistant: self), ReadNote(assistant: self),
             CompleteNotes(assistant: self), CategorizeNotes(assistant: self), CreateCategory(assistant: self),
             CheckItem(assistant: self), CreateNote(assistant: self),
-            DeleteNotes(assistant: self), DeleteCategories(assistant: self),
+            DeleteNotes(assistant: self), DeleteCategories(assistant: self), Undo(assistant: self),
         ]
         let session = LanguageModelSession(tools: tools, instructions: """
             Você é o assistente do app Nota e organiza as notas do usuário. Hoje é \(today). \
@@ -99,7 +121,8 @@ final class Assistant: ObservableObject {
             notas pelo assunto, busque e aja em seguida com as referências encontradas. Se o pedido estiver \
             no plural ou disser todas, aja em todas as que correspondem; se for no singular, use a mais \
             relevante. Só pergunte algo quando a busca não encontrar nada. Apagar notas as move para \
-            Excluídas, onde podem ser recuperadas. Categorias existentes: \(categories). A categoria \
+            Excluídas, onde podem ser recuperadas; se o usuário pedir para desfazer, use desfazer. \
+            Só crie uma categoria nova quando o usuário disser que é nova. Categorias existentes: \(categories). A categoria \
             Tarefas tem itens marcáveis e pode ser concluída. A resposta será lida em voz alta: responda em \
             português do Brasil, em uma ou duas frases curtas, sem listas nem markdown, dizendo o que mudou \
             e citando as notas pelo título, nunca pela referência.
@@ -126,6 +149,7 @@ final class Assistant: ObservableObject {
         guard conversing, !listening else { return }
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("assistente-\(newID())", isDirectory: true)
         let input = Recorder()
+        input.conversation = true
         input.onLevel = { [weak self] decibels in
             Task { @MainActor in self?.hear(decibels) }
         }
@@ -147,7 +171,7 @@ final class Assistant: ObservableObject {
     /// Fim da fala: depois de ouvir voz, 1,3 s abaixo do meio do caminho entre o silêncio e a voz.
     private func hear(_ decibels: Float) {
         guard listening else { return }
-        level = max(0, min(1, (decibels + 60) / 45))
+        meter.level = max(0, min(1, (decibels + 60) / 45))
         let elapsed = Date().timeIntervalSince(listeningSince)
         guard elapsed > 0.3 else { return }
         quietest = min(quietest, decibels)
@@ -162,18 +186,22 @@ final class Assistant: ObservableObject {
         } else {
             quietSince = nil
         }
-        if !spoke, elapsed > 8 { finishListening(send: false) }
+        if !spoke, elapsed > 8 {
+            finishListening(send: false)
+            messages.append(Message(kind: .problem, text: "Não ouvi nada. Toque para falar."))
+        }
         if elapsed > 60 { finishListening(send: true) }
     }
 
     /// Para de ouvir; com send, transcreve no aparelho e envia o pedido.
     func finishListening(send: Bool) {
         guard listening, let recorder, let folder = voiceFolder else { return }
-        recorder.stop()
+        // A sessão de áudio fica ativa entre os turnos: responder e voltar a ouvir é mais rápido.
+        recorder.stop(deactivate: !conversing)
         self.recorder = nil
         voiceFolder = nil
         listening = false
-        level = 0
+        meter.level = 0
         guard send else {
             try? FileManager.default.removeItem(at: folder)
             return
@@ -185,7 +213,7 @@ final class Assistant: ObservableObject {
                 try? FileManager.default.removeItem(at: folder)
             }
             do {
-                let text = try await LocalSpeech.transcribe(folder).text.trimmingCharacters(in: .whitespacesAndNewlines)
+                let text = try await LocalSpeech.transcribe(folder, command: true).text.trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !text.isEmpty else {
                     messages.append(Message(kind: .problem, text: "Não ouvi nada. Toque para falar de novo."))
                     return
@@ -201,13 +229,17 @@ final class Assistant: ObservableObject {
     private func speak(_ text: String, resume: Bool) {
         guard conversing else { return }
         let session = AVAudioSession.sharedInstance()
-        try? session.setCategory(.playback, mode: .spokenAudio, options: .duckOthers)
+        if session.category != .playAndRecord {
+            try? session.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .duckOthers])
+        }
         try? session.setActive(true)
         speech.finished = { [weak self] completed in
             Task { @MainActor in
                 guard let self else { return }
                 self.speaking = false
-                try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+                if !self.conversing {
+                    try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+                }
                 if completed, self.resumeAfterSpeech, self.conversing { await self.listen() }
             }
         }
@@ -235,12 +267,15 @@ final class Assistant: ObservableObject {
     func open() {
         conversing = true
         prepare()
+        LocalSpeech.keepLoaded(true)
         if Assistant.unavailable == nil { Task { await listen() } }
     }
 
     func close() {
         conversing = false
         reset()
+        LocalSpeech.keepLoaded(false)
+        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
     }
 
     func reset() {
@@ -250,7 +285,6 @@ final class Assistant: ObservableObject {
         messages.removeAll()
         refs.removeAll()
         ids.removeAll()
-        prepare()
     }
 
     func send(_ text: String) {
@@ -429,7 +463,7 @@ struct CompleteNotes: Tool {
 struct CategorizeNotes: Tool {
     let assistant: Assistant
     let name = "definirCategoria"
-    let description = "Põe notas numa categoria, criando-a se não existir. Use \"nenhuma\" para tirar a categoria."
+    let description = "Põe notas numa categoria. Use \"nenhuma\" para tirar a categoria."
 
     @Generable
     struct Arguments {
@@ -437,6 +471,8 @@ struct CategorizeNotes: Tool {
         var notas: [String]
         @Guide(description: "Nome da categoria")
         var categoria: String
+        @Guide(description: "true só se o usuário disse que é uma categoria nova")
+        var nova: Bool
     }
 
     func call(arguments: Arguments) async throws -> String {
@@ -445,7 +481,14 @@ struct CategorizeNotes: Tool {
             let none = NoteCategory.fold(arguments.categoria) == "nenhuma"
             let category = none ? nil : NoteCategory(arguments.categoria)
             guard none || category != nil else { return "Nome de categoria inválido." }
-            if let category, !book.categories.contains(category) { book.createCategory(category.rawValue) }
+            if let category, !book.categories.contains(category) {
+                // Um erro de transcrição não deve virar categoria: só cria quando o pedido diz que é nova.
+                guard arguments.nova else {
+                    return "A categoria \(category.label) não existe. Existem: " +
+                        book.categories.map(\.label).joined(separator: ", ") + ". Pergunte se deve criar."
+                }
+                book.createCategory(category.rawValue)
+            }
             var moved = [String]()
             for ref in arguments.notas {
                 guard let note = assistant.note(ref) else { return notFound }
@@ -473,14 +516,15 @@ struct DeleteNotes: Tool {
     func call(arguments: Arguments) async throws -> String {
         await MainActor.run {
             guard let book = assistant.book else { return "Notas indisponíveis." }
-            var gone = [String]()
+            var chosen = [Note]()
             for ref in arguments.notas {
                 guard let note = assistant.note(ref) else { return notFound }
-                book.trash(note.id)
-                assistant.log("Excluída: " + note.heading)
-                gone.append(note.heading)
+                chosen.append(note)
             }
-            return "Movidas para Excluídas: " + gone.joined(separator: ", ")
+            guard let undo = book.trash(chosen.map(\.id)) else { return "Nada foi apagado." }
+            let names = chosen.map(\.heading)
+            assistant.log(names.count == 1 ? "Excluída: " + names[0] : "Excluídas: \(names.count) notas", undo: undo)
+            return "Movidas para Excluídas: " + names.joined(separator: ", ")
         }
     }
 }
@@ -508,14 +552,33 @@ struct DeleteCategories: Tool {
                 if NoteCategory.builtIn.contains(existing) { problems.append("\(existing.label) é fixa"); continue }
                 found.append(existing)
             }
-            let moved = book.deleteCategories(found)
-            for category in found { assistant.log("Categoria apagada: " + category.label) }
+            let (moved, undo) = book.deleteCategories(found)
+            if !found.isEmpty {
+                assistant.log((found.count == 1 ? "Categoria apagada: " : "Categorias apagadas: ")
+                              + found.map(\.label).joined(separator: ", "), undo: undo)
+            }
             var parts = [String]()
             if !found.isEmpty {
                 parts.append("Apagadas: " + found.map(\.label).joined(separator: ", ") + " (\(moved) notas ficaram sem categoria)")
             }
             parts += problems
             return parts.joined(separator: ". ")
+        }
+    }
+}
+
+struct Undo: Tool {
+    let assistant: Assistant
+    let name = "desfazer"
+    let description = "Desfaz a última exclusão de notas ou de categorias."
+
+    @Generable
+    struct Arguments {}
+
+    func call(arguments: Arguments) async throws -> String {
+        await MainActor.run {
+            guard let text = assistant.undo() else { return "Não há exclusão para desfazer." }
+            return "Desfeito: " + text
         }
     }
 }
@@ -683,17 +746,25 @@ struct AssistantPanel: View {
         case .reply:
             floating(Text(message.text).textSelection(.enabled))
         case .action:
-            Button {
-                if let id = message.noteID { open(id) }
-            } label: {
-                Label(message.text, systemImage: "checkmark")
-                    .font(.footnote.weight(.medium))
-                    .foregroundStyle(.green)
-                    .multilineTextAlignment(.leading)
-                    .padding(.leading, 6)
+            HStack(spacing: 12) {
+                Button {
+                    if let id = message.noteID { open(id) }
+                } label: {
+                    Label(message.text, systemImage: "checkmark")
+                        .font(.footnote.weight(.medium))
+                        .foregroundStyle(.green)
+                        .multilineTextAlignment(.leading)
+                }
+                .buttonStyle(.plain)
+                .disabled(message.noteID == nil)
+                if message.undo != nil {
+                    Button("Desfazer") { assistant.undo(message.id) }
+                        .font(.footnote.weight(.semibold))
+                        .buttonStyle(.plain)
+                        .foregroundStyle(Color.accentColor)
+                }
             }
-            .buttonStyle(.plain)
-            .disabled(message.noteID == nil)
+            .padding(.leading, 6)
         case .problem:
             Text(message.text)
                 .font(.footnote)
@@ -705,7 +776,7 @@ struct AssistantPanel: View {
     private var status: String {
         if assistant.listening { return "Ouvindo…" }
         if assistant.transcribing { return "Entendendo…" }
-        if assistant.busy { return "Fazendo…" }
+        if assistant.busy { return "Pensando…" }
         if assistant.speaking { return "Toque para interromper" }
         return "Toque para falar"
     }
@@ -713,21 +784,24 @@ struct AssistantPanel: View {
     private var composer: some View {
         HStack(spacing: 10) {
             Button(action: close) {
-                Image(systemName: "xmark").font(.title3.weight(.semibold)).frame(width: 50, height: 50)
+                Image(systemName: "xmark").font(.title3.weight(.semibold))
+                    .frame(width: 58, height: 58)
+                    .contentShape(.circle)
             }
-            .buttonStyle(.glass)
-            .buttonBorderShape(.circle)
+            .buttonStyle(.plain)
+            .glassEffect(.regular.interactive(), in: .circle)
             .foregroundStyle(.primary)
             .accessibilityLabel("Fechar assistente")
             Button { assistant.tap() } label: {
                 HStack(spacing: 12) {
-                    VoiceBars(level: assistant.listening ? assistant.level : 0, active: assistant.listening || assistant.speaking)
+                    VoiceBars(meter: assistant.meter, active: assistant.listening || assistant.speaking)
+                        .foregroundStyle(assistant.listening ? Color.red : Color.accentColor)
                     Text(status).contentTransition(.opacity)
                     Spacer(minLength: 0)
                     if assistant.busy || assistant.transcribing { TypingDots() }
                 }
                 .font(.body.weight(.medium))
-                .foregroundStyle(assistant.listening ? Color.red : Color.primary)
+                .foregroundStyle(.primary)
                 .padding(.horizontal, 18)
                 .frame(maxWidth: .infinity, minHeight: 58)
                 .contentShape(.capsule)
@@ -735,7 +809,7 @@ struct AssistantPanel: View {
             .buttonStyle(.plain)
             .glassEffect(.regular.interactive(), in: .capsule)
             .disabled(Assistant.unavailable != nil)
-            .sensoryFeedback(.impact(weight: .medium), trigger: assistant.listening)
+            .sensoryFeedback(trigger: assistant.listening) { _, now in now ? .start : .stop }
             .accessibilityLabel(status)
         }
         .animation(.snappy, value: status)
@@ -744,8 +818,9 @@ struct AssistantPanel: View {
 
 /// Barras que acompanham a voz.
 private struct VoiceBars: View {
-    let level: Float
+    @ObservedObject var meter: Assistant.Meter
     let active: Bool
+    private var level: Float { active ? meter.level : 0 }
     private let shape: [CGFloat] = [0.5, 0.8, 1, 0.7, 0.45]
 
     var body: some View {
