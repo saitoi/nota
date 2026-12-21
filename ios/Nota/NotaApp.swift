@@ -78,7 +78,7 @@ struct Home: View {
                     }
                 } else if notes.count > 4 || !search.isEmpty || searchForced {
                     list.searchable(text: $search, isPresented: $searching,
-                                    placement: .navigationBarDrawer(displayMode: searchForced ? .always : .automatic),
+                                    placement: .navigationBarDrawer(displayMode: .automatic),
                                     prompt: "Buscar notas")
                         .searchFocused($searchFocus)
                 } else {
@@ -119,7 +119,24 @@ struct Home: View {
                 }
             }
             .safeAreaInset(edge: .bottom, spacing: 0) {
-                if book.ledger != nil { selecting ? AnyView(selectionBar) : AnyView(controls) }
+                if book.ledger != nil {
+                    if selecting {
+                        selectionBar
+                    } else if talking {
+                        AssistantPanel(assistant: assistant) { id in
+                            if path.last != .edit(id) { path.append(.edit(id)) }
+                        } close: {
+                            // Fechar encerra a conversa: a próxima começa do zero.
+                            withAnimation(.snappy) {
+                                talking = false
+                                assistant.reset()
+                            }
+                        }
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                    } else {
+                        controls.transition(.opacity)
+                    }
+                }
             }
             .navigationDestination(for: Screen.self) { screen in
                 switch screen {
@@ -140,13 +157,6 @@ struct Home: View {
         }
         .overlay(alignment: .bottom) { toast }
         .modifier(NewCategoryPrompt())
-        .sheet(isPresented: $talking) {
-            AssistantView(assistant: assistant) { id in
-                if path.last != .edit(id) { path.append(.edit(id)) }
-            }
-            .presentationDetents([.medium, .large])
-            .onAppear { assistant.book = book }
-        }
         .onChange(of: searching) { _, active in
             if !active && search.isEmpty { searchForced = false }
         }
@@ -476,7 +486,7 @@ struct Home: View {
             } else {
                 Button {
                     assistant.book = book
-                    talking = true
+                    withAnimation(.snappy) { talking = true }
                 } label: {
                     Image(systemName: "sparkles")
                         .font(.title3.weight(.semibold))

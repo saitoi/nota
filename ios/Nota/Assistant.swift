@@ -474,76 +474,72 @@ struct CreateNote: Tool {
 
 // MARK: Tela
 
-struct AssistantView: View {
+/// Conversa flutuante: balões sobre a lista e um campo no lugar da barra inferior.
+struct AssistantPanel: View {
     @ObservedObject var assistant: Assistant
     let open: (String) -> Void
-    @Environment(\.dismiss) private var dismiss
+    let close: () -> Void
     @State private var draft = ""
     @FocusState private var focused: Bool
 
-    private let suggestions = [
-        "Quais tarefas estão pendentes?",
-        "Busque minhas notas sobre sincronização",
-        "Crie a categoria Ideias",
-    ]
+    /// Só as mensagens recentes flutuam; as antigas saem por cima.
+    private var recent: ArraySlice<Assistant.Message> { assistant.messages.suffix(4) }
 
     var body: some View {
-        NavigationStack {
-            ScrollViewReader { proxy in
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 10) {
-                        if assistant.messages.isEmpty { intro }
-                        ForEach(assistant.messages) { message in bubble(message).id(message.id) }
-                        if assistant.transcribing {
-                            Label("Transcrevendo…", systemImage: "waveform").font(.footnote).foregroundStyle(.secondary)
-                        }
-                        if assistant.busy {
-                            ProgressView().padding(.leading, 6).id("busy")
-                        }
-                    }
-                    .padding()
-                }
-                .scrollDismissesKeyboard(.interactively)
-                .onChange(of: assistant.messages) { _, messages in
-                    withAnimation(.snappy) { proxy.scrollTo(messages.last?.id, anchor: .bottom) }
-                }
-            }
-            .safeAreaInset(edge: .bottom) { composer }
-            .navigationTitle("Assistente")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Fechar", systemImage: "xmark") { dismiss() }
-                }
-                ToolbarItem(placement: .primaryAction) {
-                    Button("Nova conversa", systemImage: "square.and.pencil") { assistant.reset() }
-                        .disabled(assistant.messages.isEmpty || assistant.busy)
-                }
-            }
+        VStack(spacing: 10) {
+            bubbles
+            composer
         }
-        .onAppear { assistant.prepare() }
+        .padding(.horizontal, 16)
+        .padding(.bottom, 8)
+        .background(alignment: .bottom) {
+            // Véu suave atrás dos balões, para que a lista não atrapalhe a leitura.
+            LinearGradient(stops: [.init(color: .clear, location: 0),
+                                   .init(color: Color(.systemBackground).opacity(0.92), location: 0.22),
+                                   .init(color: Color(.systemBackground), location: 0.4)],
+                           startPoint: .top, endPoint: .bottom)
+                .padding(.top, -72)
+                .ignoresSafeArea(edges: .bottom)
+                .allowsHitTesting(false)
+        }
+        .onAppear {
+            assistant.prepare()
+            focused = Assistant.unavailable == nil
+        }
         .onDisappear {
             assistant.finishListening(send: false)
             assistant.silence()
         }
     }
 
-    private var intro: some View {
-        VStack(alignment: .leading, spacing: 12) {
+    private var bubbles: some View {
+        VStack(alignment: .leading, spacing: 8) {
             if let reason = Assistant.unavailable {
-                ContentUnavailableView("Assistente indisponível", systemImage: "sparkles", description: Text(reason))
-            } else {
-                Text("Peça em poucas palavras, digitando ou pelo microfone: concluir, buscar, criar ou agrupar notas em categorias. Tudo roda no iPhone.")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                ForEach(suggestions, id: \.self) { text in
-                    Button(text) { assistant.send(text) }
-                        .buttonStyle(.glass)
-                        .font(.subheadline)
-                }
+                floating(Text(reason).font(.subheadline))
+            }
+            ForEach(recent) { message in
+                bubble(message)
+                    .transition(.asymmetric(insertion: .move(edge: .bottom).combined(with: .opacity),
+                                            removal: .opacity))
+            }
+            if assistant.transcribing {
+                floating(Image(systemName: "waveform").symbolEffect(.variableColor.iterative).foregroundStyle(.secondary))
+            }
+            if assistant.busy {
+                floating(TypingDots()).transition(.opacity)
             }
         }
-        .padding(.bottom, 8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .animation(.snappy, value: assistant.messages)
+        .animation(.snappy, value: assistant.busy)
+        .animation(.snappy, value: assistant.transcribing)
+    }
+
+    private func floating(_ content: some View) -> some View {
+        content
+            .padding(.horizontal, 14).padding(.vertical, 10)
+            .glassEffect(.regular, in: .rect(cornerRadius: 20))
+            .frame(maxWidth: 320, alignment: .leading)
     }
 
     @ViewBuilder
@@ -551,33 +547,31 @@ struct AssistantView: View {
         switch message.kind {
         case .user:
             HStack {
-                Spacer(minLength: 48)
+                Spacer(minLength: 60)
                 Text(message.text)
                     .padding(.horizontal, 14).padding(.vertical, 9)
-                    .background(Color.accentColor, in: .rect(cornerRadius: 18))
                     .foregroundStyle(.white)
+                    .glassEffect(.regular.tint(.accentColor), in: .rect(cornerRadius: 20))
             }
         case .reply:
-            Text(message.text)
-                .textSelection(.enabled)
-                .padding(.horizontal, 14).padding(.vertical, 9)
-                .background(.quaternary.opacity(0.6), in: .rect(cornerRadius: 18))
-                .padding(.trailing, 48)
+            floating(Text(message.text).textSelection(.enabled))
         case .action:
             Button {
-                if let id = message.noteID { dismiss(); open(id) }
+                if let id = message.noteID { open(id) }
             } label: {
-                Label(message.text, systemImage: "checkmark.circle.fill")
+                Label(message.text, systemImage: "checkmark")
                     .font(.footnote.weight(.medium))
                     .foregroundStyle(.green)
                     .multilineTextAlignment(.leading)
+                    .padding(.leading, 6)
             }
             .buttonStyle(.plain)
             .disabled(message.noteID == nil)
         case .problem:
-            Label(message.text, systemImage: "exclamationmark.triangle")
+            Text(message.text)
                 .font(.footnote)
-                .foregroundStyle(.orange)
+                .foregroundStyle(.secondary)
+                .padding(.leading, 6)
         }
     }
 
@@ -585,31 +579,36 @@ struct AssistantView: View {
 
     private var composer: some View {
         HStack(alignment: .bottom, spacing: 10) {
-            if assistant.listening {
-                Button(role: .destructive) { assistant.finishListening(send: false) } label: {
-                    Image(systemName: "xmark").font(.title3.weight(.semibold)).frame(width: 46, height: 46)
-                }
-                .buttonStyle(.glass)
-                .buttonBorderShape(.circle)
-                .accessibilityLabel("Cancelar")
-                HStack(spacing: 8) {
-                    Image(systemName: "waveform").symbolEffect(.variableColor.iterative)
-                    Text("Ouvindo…")
-                    Spacer(minLength: 0)
-                    Text(assistant.listeningSince, style: .timer).monospacedDigit()
-                }
-                .foregroundStyle(.red)
-                .padding(.horizontal, 16).padding(.vertical, 12)
-                .glassEffect(.regular, in: .rect(cornerRadius: 24))
-            } else {
-                TextField("Peça algo sobre as suas notas", text: $draft, axis: .vertical)
-                    .lineLimit(1...4)
-                    .focused($focused)
-                    .submitLabel(.send)
-                    .onSubmit(send)
-                    .padding(.horizontal, 16).padding(.vertical, 12)
-                    .glassEffect(.regular, in: .rect(cornerRadius: 24))
+            Button {
+                if assistant.listening { assistant.finishListening(send: false) }
+                else { focused = false; close() }
+            } label: {
+                Image(systemName: "xmark").font(.title3.weight(.semibold)).frame(width: 50, height: 50)
             }
+            .buttonStyle(.glass)
+            .buttonBorderShape(.circle)
+            .foregroundStyle(.primary)
+            .accessibilityLabel(assistant.listening ? "Cancelar gravação" : "Fechar assistente")
+            Group {
+                if assistant.listening {
+                    HStack(spacing: 8) {
+                        Image(systemName: "waveform").symbolEffect(.variableColor.iterative)
+                        Text("Ouvindo…")
+                        Spacer(minLength: 0)
+                        Text(assistant.listeningSince, style: .timer).monospacedDigit()
+                    }
+                    .foregroundStyle(.red)
+                } else {
+                    TextField("Peça algo", text: $draft, axis: .vertical)
+                        .lineLimit(1...4)
+                        .focused($focused)
+                        .submitLabel(.send)
+                        .onSubmit(send)
+                }
+            }
+            .padding(.horizontal, 16)
+            .frame(minHeight: 50)
+            .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 25))
             Button {
                 if assistant.listening { assistant.finishListening(send: true) }
                 else if typing { send() }
@@ -619,9 +618,9 @@ struct AssistantView: View {
                 }
             } label: {
                 Image(systemName: assistant.listening ? "stop.fill" : (typing ? "arrow.up" : "mic.fill"))
-                    .font(.title3.weight(.semibold))
+                    .font(.title2.weight(.semibold))
                     .contentTransition(.symbolEffect(.replace))
-                    .frame(width: 46, height: 46)
+                    .frame(width: 58, height: 58)
             }
             .buttonStyle(.glassProminent)
             .buttonBorderShape(.circle)
@@ -631,13 +630,29 @@ struct AssistantView: View {
             .accessibilityLabel(assistant.listening ? "Parar e enviar" : (typing ? "Enviar" : "Falar com o assistente"))
         }
         .animation(.snappy, value: assistant.listening)
-        .padding(.horizontal)
-        .padding(.bottom, 8)
+        .animation(.snappy, value: typing)
     }
 
     private func send() {
         let text = draft
         draft = ""
         assistant.send(text)
+    }
+}
+
+/// Três pontos pulsando enquanto o modelo pensa.
+private struct TypingDots: View {
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 0.35)) { context in
+            let step = Int(context.date.timeIntervalSinceReferenceDate / 0.35) % 3
+            HStack(spacing: 5) {
+                ForEach(0..<3) { index in
+                    Circle().frame(width: 7, height: 7).opacity(index == step ? 1 : 0.3)
+                }
+            }
+            .foregroundStyle(.secondary)
+            .animation(.easeInOut(duration: 0.2), value: step)
+        }
+        .accessibilityLabel("Pensando")
     }
 }
