@@ -86,7 +86,7 @@ private actor EmbeddedWhisper {
         configuration.use_gpu = false
         #endif
         guard let fresh = whisper_init_from_file_with_params(model.path, configuration) else {
-            throw Notice("Não foi possível carregar o modelo Whisper local.")
+            throw Notice("Não foi possível preparar a transcrição no aparelho.")
         }
         context = fresh
         loaded = model
@@ -296,9 +296,8 @@ enum LocalSpeech {
 
     static func prepare(install: Bool) async throws -> String {
         #if canImport(whisper)
-        if let model = bundledWhisper {
-            let name = model.deletingPathExtension().lastPathComponent.replacingOccurrences(of: "ggml-", with: "")
-            return "Whisper \(name) disponível no aparelho, sem conexão."
+        if bundledWhisper != nil {
+            return "Transcrição offline pronta"
         }
         #endif
         let engine = try await choose()
@@ -306,9 +305,9 @@ enum LocalSpeech {
             try await request.downloadAndInstall()
         }
         guard await AssetInventory.status(forModules: [engine.module]) == .installed else {
-            throw Notice("Prepare o português do Brasil nos Ajustes do Nota com acesso à internet.")
+            throw Notice("Baixe o português do Brasil em Ajustes, com internet.")
         }
-        return "\(engine.name) em pt-BR disponível no aparelho."
+        return "Transcrição offline pronta"
     }
 
     /// Mantém o Whisper na memória enquanto o assistente está aberto (o pedido seguinte não recarrega o modelo).
@@ -328,7 +327,7 @@ enum LocalSpeech {
         #endif
         let engine = try await choose()
         guard await AssetInventory.status(forModules: [engine.module]) == .installed else {
-            throw Notice("Prepare o português do Brasil nos Ajustes do Nota e tente de novo.")
+            throw Notice("Baixe o português do Brasil em Ajustes e tente de novo.")
         }
         let clips = try Clips.readable(in: folder)
         let scratch = FileManager.default.temporaryDirectory.appendingPathComponent("juncao-\(newID()).caf")

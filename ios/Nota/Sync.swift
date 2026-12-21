@@ -16,13 +16,13 @@ enum TokenVault {
         var result: CFTypeRef?
         guard SecItemCopyMatching(request as CFDictionary, &result) == errSecSuccess,
               let data = result as? Data, let token = String(data: data, encoding: .utf8), !token.isEmpty
-        else { throw Notice("Informe o token deste iPhone nos Ajustes ou desbloqueie o aparelho.") }
+        else { throw Notice("Informe a chave de acesso em Ajustes ou desbloqueie o iPhone.") }
         return token
     }
 
     static func store(_ token: String, origin: String) throws {
         guard !token.isEmpty, token.utf8.allSatisfy({ (33...126).contains($0) }) else {
-            throw Notice("Confira o token. Não use espaços ou quebras de linha.")
+            throw Notice("Confira a chave de acesso: ela não tem espaços.")
         }
         let key = query(origin)
         let attributes: [String: Any] = [
@@ -33,13 +33,13 @@ enum TokenVault {
         if result == errSecItemNotFound {
             result = SecItemAdd(key.merging(attributes) { _, new in new } as CFDictionary, nil)
         }
-        guard result == errSecSuccess else { throw Notice("Não foi possível guardar o token nas Chaves.") }
+        guard result == errSecSuccess else { throw Notice("Não foi possível guardar a chave de acesso.") }
     }
 
     static func forget(_ origin: String) throws {
         let status = SecItemDelete(query(origin) as CFDictionary)
         guard status == errSecSuccess || status == errSecItemNotFound else {
-            throw Notice("Não foi possível remover o token das Chaves.")
+            throw Notice("Não foi possível remover a chave de acesso.")
         }
     }
 }
@@ -130,7 +130,7 @@ struct SyncAPI {
         guard let http = response as? HTTPURLResponse else { throw Notice.invalid }
         switch http.statusCode {
         case 200: return
-        case 401, 403: throw Notice("O servidor recusou o token. Atualize-o em Ajustes.")
+        case 401, 403: throw Notice("O servidor recusou a chave de acesso. Troque-a em Ajustes.")
         case 413: throw Notice("Um áudio passou do limite do servidor e ficou só no aparelho.")
         default: throw Notice("O envio do áudio ou das imagens falhou (HTTP \(http.statusCode)). Tentaremos de novo.")
         }
@@ -152,7 +152,7 @@ struct SyncAPI {
         guard let http = response as? HTTPURLResponse else { throw Notice.invalid }
         switch http.statusCode {
         case 200, 409: return (http.statusCode, data)
-        case 401, 403: throw Notice("O servidor recusou o token. Atualize-o em Ajustes.")
+        case 401, 403: throw Notice("O servidor recusou a chave de acesso. Troque-a em Ajustes.")
         case 300...399: throw Notice("O servidor tentou redirecionar a conexão. Confira a origem.")
         default: throw Notice("O servidor retornou HTTP \(http.statusCode). A fila foi preservada.")
         }

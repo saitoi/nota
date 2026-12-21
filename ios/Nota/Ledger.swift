@@ -83,7 +83,7 @@ private final class Database {
                     """)
             }
         case 1: break
-        default: throw Notice("O banco precisa de uma versão mais recente do Nota.")
+        default: throw Notice("Suas notas precisam de uma versão mais recente do Nota.")
         }
     }
 }
@@ -184,7 +184,7 @@ final class Ledger {
         var next = settings
         try edit(&next)
         guard settings.origin.isEmpty || next.origin == settings.origin
-        else { throw Notice("Este banco já pertence a outro servidor. Mantenha a mesma origem para proteger suas notas.") }
+        else { throw Notice("Este iPhone já está ligado a outro servidor.") }
         try db.transaction { try write(next) }
         settings = next
     }

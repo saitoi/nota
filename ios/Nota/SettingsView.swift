@@ -1,114 +1,147 @@
 import SwiftUI
 
+/// Ajustes que valem na hora, como nos Ajustes do iPhone. Só conectar ao servidor pede um toque.
 struct SettingsView: View {
     @EnvironmentObject private var book: Notebook
-    @Environment(\.dismiss) private var dismiss
     @State private var address = ""
-    @State private var token = ""
-    @State private var enabled = false
-    @State private var review = false
-    @State private var voiceStatus = "Verificando recursos locais…"
+    @State private var key = ""
+    @State private var newKey = ""
+    @State private var hasKey = false
+    @State private var voiceStatus = "Verificando…"
+    @State private var voiceReady = false
     @State private var preparing = false
-    @State private var forget = false
+    @State private var disconnect = false
     @State private var authorize = false
+
+    private var origin: String { book.settings.origin }
+    private var connected: Bool { !origin.isEmpty && hasKey }
 
     var body: some View {
         Form {
             Section {
-                Text(voiceStatus)
+                Label {
+                    Text(voiceStatus)
+                } icon: {
+                    Image(systemName: voiceReady ? "checkmark.circle.fill" : "arrow.down.circle")
+                        .foregroundStyle(voiceReady ? Color.green : Color.secondary)
+                }
                 if preparing {
-                    ProgressView("Preparando o idioma")
-                } else {
-                    Button("Preparar português do Brasil") { Task { await check(install: true) } }
+                    ProgressView("Baixando o português do Brasil")
+                } else if !voiceReady {
+                    Button("Baixar português do Brasil") { Task { await check(install: true) } }
                 }
             } header: {
-                Text("Transcrição no aparelho")
+                Text("Transcrição")
             } footer: {
-                Text("A preparação pode baixar recursos da Apple. A transcrição acontece no iPhone; a gravação fica aqui até você usar Apagar áudio.")
+                Text("O áudio é transcrito no próprio iPhone, sem internet.")
             }
 
             Section {
-                Toggle("Revisar automaticamente após o ditado", isOn: $review)
-            } header: {
-                Text("Revisão local")
+                Toggle("Revisar o texto após o ditado", isOn: Binding(get: { book.settings.automaticReview },
+                                                                      set: { book.setReview($0) }))
+                    .disabled(Reviewer.unavailable != nil)
             } footer: {
-                Text(Reviewer.unavailable ?? "O Apple Intelligence pode sugerir uma revisão. Confira os nomes, valores e o sentido antes de aceitar.")
+                Text(Reviewer.unavailable ?? "O Apple Intelligence sugere correções; você confere antes de aceitar.")
             }
 
             Section {
-                Toggle("Sincronizar com o VPS", isOn: $enabled)
-                TextField("https://notas.exemplo.com", text: $address)
-                    .accessibilityLabel("Endereço do servidor")
-                    .keyboardType(.URL)
-                    .autocorrectionDisabled()
-                    .textInputAutocapitalization(.never)
-                    .disabled(!book.settings.origin.isEmpty)
-                SecureField(book.settings.origin.isEmpty ? "Token do iPhone" : "Novo token, se necessário", text: $token)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                if !book.settings.origin.isEmpty {
+                if connected {
+                    LabeledContent("Servidor", value: URL(string: origin)?.host() ?? origin)
+                    Toggle("Sincronizar", isOn: Binding(get: { book.settings.enabled },
+                                                        set: { book.setSyncing($0) }))
                     Toggle("Enviar áudio e imagens", isOn: Binding(get: { book.settings.uploadsMedia },
                                                                     set: { book.setSendMedia($0) }))
-                    Button("Remover token deste iPhone", role: .destructive) { forget = true }
+                    SecureField("Nova chave de acesso", text: $newKey)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                    if !newKey.isEmpty {
+                        Button("Trocar a chave") {
+                            if book.configure(origin: origin, token: newKey, enabled: book.settings.enabled,
+                                              review: book.settings.automaticReview) {
+                                newKey = ""
+                                book.show("Chave de acesso trocada")
+                            }
+                        }
+                    }
+                    Button("Desconectar este iPhone", role: .destructive) { disconnect = true }
                         .disabled(book.syncing)
+                } else {
+                    TextField("https://notas.exemplo.com", text: $address)
+                        .accessibilityLabel("Endereço do servidor")
+                        .keyboardType(.URL)
+                        .autocorrectionDisabled()
+                        .textInputAutocapitalization(.never)
+                        .disabled(!origin.isEmpty)
+                    SecureField("Chave de acesso", text: $key)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                    Button("Conectar") { authorize = true }
+                        .disabled(address.isEmpty || key.isEmpty || book.syncing)
                 }
             } header: {
                 Text("Servidor pessoal")
             } footer: {
-                Text("A origem fica vinculada ao banco. O administrador do VPS poderá ler títulos, textos confirmados, exclusões e histórico. Com o envio de mídia ativo, o áudio (em .m4a) e as imagens vão para a pasta de cada nota no VPS; fora do Modo de Dados Reduzido. A transcrição e o resumo continuam no aparelho.")
+                Text(connected
+                     ? "O servidor guarda uma cópia das notas, e quem o administra pode lê-las."
+                     : "Opcional: guarda uma cópia das notas num servidor seu.")
             }
 
-            if !book.settings.origin.isEmpty || book.syncing {
-                Section("Estado da sincronização") {
+            if connected && book.settings.enabled {
+                Section("Sincronização") {
                     if book.syncing { ProgressView("Sincronizando") }
                     if let issue = book.syncIssue { Text(issue).foregroundStyle(.secondary) }
                     if let date = book.settings.lastSuccess {
-                        LabeledContent("Último sucesso", value: date.formatted(date: .abbreviated, time: .shortened))
+                        LabeledContent("Última vez", value: date.formatted(date: .abbreviated, time: .shortened))
                     }
-                    LabeledContent("Na fila", value: "\(book.notes.values.filter { $0.hasChanges }.count)")
-                    LabeledContent("Conflitos", value: "\(book.notes.values.filter { $0.conflict != nil }.count)")
-                    LabeledContent("Aguardando confirmação", value: "\(book.notes.values.filter { $0.unconfirmed && !$0.deleted }.count)")
+                    count("Aguardando envio", book.notes.values.filter { $0.hasChanges }.count)
+                    count("Conflitos", book.notes.values.filter { $0.conflict != nil }.count)
+                    count("Notas de voz a confirmar", book.notes.values.filter { $0.unconfirmed && !$0.deleted }.count)
+                    Button("Sincronizar agora") { book.sync(manual: true) }
+                        .disabled(book.syncing)
                 }
             }
         }
         .navigationTitle("Ajustes")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .confirmationAction) {
-                Button("Salvar") {
-                    if enabled && !book.settings.enabled { authorize = true }
-                    else { save() }
-                }.disabled(book.syncing)
-            }
-        }
         .onAppear {
-            address = book.settings.origin
-            enabled = book.settings.enabled
-            review = book.settings.automaticReview
+            address = origin
+            hasKey = !origin.isEmpty && (try? TokenVault.read(origin)) != nil
         }
         .task { await check(install: false) }
         .confirmationDialog("Enviar notas para \(address)?", isPresented: $authorize, titleVisibility: .visible) {
-            Button("Ativar sincronização") { save() }
-        } message: {
-            Text("O servidor receberá as notas de texto e as notas de voz que você confirmar. Confira o endereço antes de prosseguir.")
-        }
-        .confirmationDialog("Parar a sincronização e remover o token?", isPresented: $forget, titleVisibility: .visible) {
-            Button("Remover token", role: .destructive) {
-                enabled = false
-                token = ""
-                book.forgetToken()
+            Button("Conectar e sincronizar") {
+                if book.configure(origin: address, token: key, enabled: true, review: book.settings.automaticReview) {
+                    key = ""
+                    hasKey = true
+                }
             }
+        } message: {
+            Text("O servidor recebe as notas de texto e as notas de voz que você confirmar.")
         }
+        .confirmationDialog("Desconectar este iPhone do servidor?", isPresented: $disconnect, titleVisibility: .visible) {
+            Button("Desconectar", role: .destructive) {
+                book.forgetToken()
+                hasKey = false
+            }
+        } message: {
+            Text("As notas continuam no iPhone. Para conectar de novo, use a chave de acesso.")
+        }
+    }
+
+    @ViewBuilder
+    private func count(_ title: String, _ value: Int) -> some View {
+        if value > 0 { LabeledContent(title, value: "\(value)") }
     }
 
     private func check(install: Bool) async {
-        preparing = true
+        preparing = install
         defer { preparing = false }
-        do { voiceStatus = try await LocalSpeech.prepare(install: install) }
-        catch { voiceStatus = (error as? Notice)?.message ?? "Não foi possível preparar o idioma. Confira o espaço disponível e a conexão." }
-    }
-
-    private func save() {
-        if book.configure(origin: address, token: token, enabled: enabled, review: review) { dismiss() }
+        do {
+            voiceStatus = try await LocalSpeech.prepare(install: install)
+            voiceReady = true
+        } catch {
+            voiceStatus = (error as? Notice)?.message ?? "Não foi possível baixar o idioma. Confira o espaço livre e a internet."
+            voiceReady = false
+        }
     }
 }

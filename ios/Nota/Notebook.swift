@@ -96,7 +96,7 @@ final class Notebook: ObservableObject {
             ledger = database
             for id in retry { transcribe(id) }
         } catch {
-            alert = (error as? Notice)?.message ?? "Não foi possível abrir o banco local. Desbloqueie o iPhone e confira o espaço livre."
+            alert = (error as? Notice)?.message ?? "Não foi possível abrir suas notas. Desbloqueie o iPhone e confira o espaço livre."
         }
     }
 
@@ -221,7 +221,7 @@ final class Notebook: ObservableObject {
         let success = perform { db in
             let address = origin.isEmpty && !enabled ? "" : try SyncAPI.validate(origin)
             guard db.settings.origin.isEmpty || db.settings.origin == address else {
-                throw Notice("A origem já está vinculada a este banco. Não misture servidores.")
+                throw Notice("Este iPhone já está ligado a outro servidor.")
             }
             let secret = token.trimmingCharacters(in: .whitespacesAndNewlines)
             if !secret.isEmpty {
@@ -240,6 +240,15 @@ final class Notebook: ObservableObject {
             if enabled { sync() }
         }
         return success
+    }
+
+    func setReview(_ value: Bool) {
+        perform { db in try db.configure { $0.automaticReview = value } }
+    }
+
+    /// Liga ou desliga a sincronização com o servidor já conectado.
+    func setSyncing(_ on: Bool) {
+        _ = configure(origin: settings.origin, token: "", enabled: on, review: settings.automaticReview)
     }
 
     func setSendMedia(_ value: Bool) {
@@ -459,7 +468,7 @@ final class Notebook: ObservableObject {
                 if notes.values.contains(where: { $0.hasChanges }) { syncAgain = true }
                 if manual {
                     let conflicts = notes.values.filter { $0.conflict != nil }.count
-                    alert = conflicts == 0 ? "Sincronização concluída." : "Sincronização concluída. Conflitos para comparar: \(conflicts)."
+                    show(conflicts == 0 ? "Sincronizado" : "Sincronizado · \(conflicts) conflito\(conflicts == 1 ? "" : "s") para comparar")
                 }
             } catch {
                 syncIssue = (error as? Notice)?.message ?? "Não foi possível sincronizar. As alterações continuam no aparelho."

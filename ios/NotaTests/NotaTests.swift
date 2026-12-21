@@ -53,7 +53,7 @@ final class NotaTests: XCTestCase {
         try FileManager.default.copyItem(at: fixture, to: audio)
         let before = try Data(contentsOf: audio)
         let readiness = try await LocalSpeech.prepare(install: false)
-        XCTAssertTrue(readiness.contains("Whisper"))
+        XCTAssertTrue(readiness.contains("offline"))
         let clock = ContinuousClock()
         var result: (text: String, damaged: Bool) = ("", false)
         let elapsed = try await clock.measure { result = try await LocalSpeech.transcribe(directory) }

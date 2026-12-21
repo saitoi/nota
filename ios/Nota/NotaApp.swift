@@ -227,7 +227,7 @@ struct Home: View {
         } message: {
             Text("A transcrição acontece no aparelho. Você pode continuar escrevendo pelo teclado.")
         }
-        .alert("Nota", isPresented: Binding(get: { book.alert != nil }, set: { if !$0 { book.alert = nil } })) {
+        .alert("Não foi possível concluir", isPresented: Binding(get: { book.alert != nil }, set: { if !$0 { book.alert = nil } })) {
             Button("OK", role: .cancel) { book.alert = nil }
         } message: {
             Text(book.alert ?? "")
@@ -424,10 +424,11 @@ struct Home: View {
             Button("Selecionar notas", systemImage: "checkmark.circle") {
                 withAnimation(.snappy) { selection = [] }
             }.disabled(notes.isEmpty)
-            Button("Sincronizar agora", systemImage: "arrow.triangle.2.circlepath") {
-                if book.settings.enabled { book.sync(manual: true) }
-                else { path.append(.settings) }
-            }.disabled(book.syncing)
+            if book.settings.enabled {
+                Button("Sincronizar agora", systemImage: "arrow.triangle.2.circlepath") {
+                    book.sync(manual: true)
+                }.disabled(book.syncing)
+            }
             Button("Categorias", systemImage: "tag") { path.append(.categories) }
             if book.notes.values.contains(where: { $0.isTrashed }) {
                 Button("Excluídas", systemImage: "trash") { path.append(.trash) }
