@@ -54,8 +54,13 @@ final class NotaTests: XCTestCase {
         let before = try Data(contentsOf: audio)
         let readiness = try await LocalSpeech.prepare(install: false)
         XCTAssertTrue(readiness.contains("Whisper"))
-        let result = try await LocalSpeech.transcribe(directory)
+        let clock = ContinuousClock()
+        var result: (text: String, damaged: Bool) = ("", false)
+        let elapsed = try await clock.measure { result = try await LocalSpeech.transcribe(directory) }
+        // Áudio sintético de 7,3 s; o tempo inclui carregar o modelo.
+        print("NOTA-MEDICAO whisper=\(LocalSpeech.bundledWhisper?.lastPathComponent ?? "-") tempo=\(elapsed) texto=\(result.text)")
         XCTAssertGreaterThan(result.text.count, 20)
+        XCTAssertTrue(["1.500", "1500", "mil e quinhentos"].contains { result.text.contains($0) }, result.text)
         XCTAssertFalse(result.damaged)
         XCTAssertEqual(try Data(contentsOf: audio), before)
     }
