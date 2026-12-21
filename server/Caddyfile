@@ -1,0 +1,6 @@
+{$NOTA_DOMAIN} {
+    request_body {
+        max_size 8MiB
+    }
+    reverse_proxy nota:8787
+}

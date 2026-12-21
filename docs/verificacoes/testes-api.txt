@@ -1,0 +1,21 @@
+test_keeps_unrelated_program (test_bootstrap.InstallTests.test_keeps_unrelated_program) ... ok
+test_mac_handoff_with_simulated_commands (test_bootstrap.InstallTests.test_mac_handoff_with_simulated_commands) ... skipped 'Teste simulado do empacotamento em Linux'
+test_concurrent_edits (test_integration.EndToEnd.test_concurrent_edits) ... ok
+test_cross_device (test_integration.EndToEnd.test_cross_device) ... ok
+test_disconnected_edit_after_a_delete (test_integration.EndToEnd.test_disconnected_edit_after_a_delete) ... ok
+test_edits_during_delayed_confirmation (test_integration.EndToEnd.test_edits_during_delayed_confirmation) ... ok
+test_initial_full_load_across_pages (test_integration.EndToEnd.test_initial_full_load_across_pages) ... ok
+test_lost_response (test_integration.EndToEnd.test_lost_response) ... ok
+test_offline_delete_and_restore (test_integration.EndToEnd.test_offline_delete_and_restore) ... ok
+test_tls_certificate_validation (test_integration.EndToEnd.test_tls_certificate_validation) ... ok
+test_create_conflict_and_replay (test_server.ServerTests.test_create_conflict_and_replay) ... ok
+test_device_isolation (test_server.ServerTests.test_device_isolation) ... ok
+test_fields_and_limits (test_server.ServerTests.test_fields_and_limits) ... ok
+test_paging (test_server.ServerTests.test_paging) ... ok
+test_restart_backup_restore (test_server.ServerTests.test_restart_backup_restore) ... ok
+test_simultaneous (test_server.ServerTests.test_simultaneous) ... ok
+
+----------------------------------------------------------------------
+Ran 15 tests in 41.925s
+
+OK (skipped=1)

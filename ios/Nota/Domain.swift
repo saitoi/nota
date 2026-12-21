@@ -1,0 +1,252 @@
+import Foundation
+
+func newID() -> String { UUID().uuidString.lowercased() }
+
+struct Notice: LocalizedError {
+    let message: String
+    init(_ message: String) { self.message = message }
+    var errorDescription: String? { message }
+    static let storage = Notice("Não foi possível salvar. Confira o espaço livre e tente de novo.")
+    static let invalid = Notice("Resposta inválida do servidor. A fila foi preservada.")
+}
+
+struct Operation: Codable, Equatable {
+    let opId: String
+    let id: String
+    let base: Int
+    let title: String
+    let body: String
+    let deleted: Bool
+
+    init(note: Note) {
+        opId = newID()
+        id = note.id
+        base = note.rev + (note.sending == nil ? 0 : 1)
+        title = note.title
+        body = note.body
+        deleted = note.deleted
+    }
+}
+
+struct RemoteNote: Codable, Equatable {
+    let id: String
+    let rev: Int
+    let title: String
+    let body: String
+    let deleted: Bool
+    let updatedAt: String
+
+    func checkedDate() throws -> Date {
+        guard let uuid = UUID(uuidString: id), uuid.uuidString.lowercased() == id,
+              id[id.index(id.startIndex, offsetBy: 14)] == "4",
+              "89ab".contains(id[id.index(id.startIndex, offsetBy: 19)]),
+              rev > 0, rev < Int.max - 2, title.utf8.count <= 1024,
+              body.utf8.count <= 1_048_576,
+              let date = ISO8601DateFormatter().date(from: updatedAt)
+        else { throw Notice.invalid }
+        return date
+    }
+}
+
+struct ChangePage: Decodable {
+    let notes: [RemoteNote]
+    let cursor: Int
+    let hasMore: Bool
+}
+
+struct Review: Codable, Equatable {
+    let source: String
+    let version: Int
+    let suggestion: String
+}
+
+struct NoteSummary: Codable, Equatable {
+    let source: String
+    let version: Int
+    let title: String
+    let text: String
+
+    var markdown: String { "## Resumo\n\n" + text + "\n\n## Transcrição\n\n" + source }
+}
+
+struct NoteDay: Identifiable {
+    let id: Date
+    let latest: Date
+    var notes: [Note]
+
+    static func grouped(_ notes: [Note], calendar: Calendar = .autoupdatingCurrent) -> [NoteDay] {
+        let ordered = notes.sorted {
+            $0.modified == $1.modified ? $0.id < $1.id : $0.modified > $1.modified
+        }
+        var days = [NoteDay]()
+        for note in ordered {
+            let day = calendar.startOfDay(for: note.modified)
+            if days.last?.id == day {
+                days[days.count - 1].notes.append(note)
+            } else {
+                days.append(NoteDay(id: day, latest: note.modified, notes: [note]))
+            }
+        }
+        return days
+    }
+}
+
+struct Voice: Codable {
+    enum State: String, Codable { case recording, processing, ready, interrupted, failed, removed }
+    var state: State = .recording
+    var confirmed = false
+    var original: String?
+    var issue: String?
+}
+
+struct Snapshot: Codable, Identifiable {
+    var id = newID()
+    let date: Date
+    let title: String
+    let body: String
+    let deleted: Bool
+
+    init(_ note: Note) {
+        date = note.modified
+        title = note.title
+        body = note.body
+        deleted = note.deleted
+    }
+}
+
+struct Note: Identifiable, Codable {
+    var id = newID()
+    var title = ""
+    var body = ""
+    var deleted = false
+    var created = Date()
+    var modified = Date()
+    var rev = 0
+    var version = 0
+    var voice: Voice?
+    var review: Review?
+    var summary: NoteSummary?
+    var sending: Operation?
+    var pending: Operation?
+    var conflict: RemoteNote?
+
+    var unconfirmed: Bool { voice?.confirmed == false }
+    var hasChanges: Bool { pending != nil || sending != nil }
+    var isSynced: Bool { rev > 0 && !hasChanges && conflict == nil && !unconfirmed }
+    var isEmpty: Bool { title.isEmpty && body.isEmpty }
+    var isTrashed: Bool { deleted && conflict == nil }
+    var heading: String {
+        if !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return title }
+        if let first = lines.first { return first }
+        return voice == nil ? "Sem título" : "Nota de voz"
+    }
+    var lines: [String] {
+        body.prefix(1600).split(whereSeparator: { $0.isNewline })
+            .map { String($0).trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+    }
+    var preview: String? {
+        lines.dropFirst(title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? 1 : 0).first
+    }
+
+    mutating func changed() {
+        modified = Date()
+        version += 1
+        pending = nil
+        guard !unconfirmed, conflict == nil else { return }
+        if rev == 0 && sending == nil && (deleted || isEmpty) { return }
+        pending = Operation(note: self)
+    }
+
+    mutating func acceptSummary() throws {
+        guard let summary, summary.version == version, summary.source == body, !deleted else {
+            throw Notice("A nota mudou. Gere um novo resumo para preservar suas edições.")
+        }
+        title = summary.title
+        body = summary.markdown
+        self.summary = nil
+        changed()
+    }
+
+    mutating func record(_ transcript: String, startingAt input: Int) {
+        guard voice?.original == nil, voice?.state == .processing else { return }
+        voice?.original = transcript
+        voice?.state = .ready
+        if version == input && body.isEmpty && !deleted && unconfirmed {
+            body = transcript
+            changed()
+        } else {
+            voice?.issue = "A transcrição está em Original. Mantivemos o texto que você editou."
+        }
+    }
+
+    mutating func apply(_ other: RemoteNote) throws {
+        let date = try other.checkedDate()
+        guard id == other.id else { throw Notice.invalid }
+        title = other.title
+        body = other.body
+        deleted = other.deleted
+        rev = other.rev
+        modified = date
+        version += 1
+        sending = nil
+        pending = nil
+        conflict = nil
+    }
+
+    mutating func receive(_ other: RemoteNote) throws {
+        guard other.rev > max(rev, conflict?.rev ?? 0) else { return }
+        guard sending == nil, !unconfirmed else { throw Notice.invalid }
+        if pending != nil || conflict != nil {
+            pending = nil
+            conflict = other
+        } else {
+            try apply(other)
+        }
+    }
+
+    mutating func acknowledge(_ op: Operation, with other: RemoteNote, rejected: Bool) throws {
+        _ = try other.checkedDate()
+        guard sending == op, other.id == id, other.rev > rev else { throw Notice.invalid }
+        if rejected {
+            sending = nil
+            pending = nil
+            conflict = other
+            return
+        }
+        guard other.rev == op.base + 1, op.title == other.title,
+              op.body == other.body, op.deleted == other.deleted else { throw Notice.invalid }
+        if let pending {
+            guard pending.base == other.rev else { throw Notice.invalid }
+            sending = nil
+            rev = other.rev
+        } else {
+            rev = other.rev
+            modified = try other.checkedDate()
+            sending = nil
+        }
+    }
+
+    mutating func resolve(usingRemote: Bool, expected: RemoteNote, merged: String? = nil) throws {
+        guard conflict == expected else { throw Notice("A versão do servidor mudou. Compare de novo.") }
+        if usingRemote {
+            try apply(expected)
+        } else {
+            rev = expected.rev
+            conflict = nil
+            if let merged {
+                body = merged
+                deleted = false
+            }
+            changed()
+        }
+    }
+}
+
+struct Preferences: Codable {
+    var origin = ""
+    var enabled = false
+    var automaticReview = false
+    var cursor = 0
+    var lastSuccess: Date?
+}

@@ -1,0 +1,373 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {};
+	objectVersion = 56;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		B15000000000000000000005 = { isa = PBXBuildFile; fileRef = B15000000000000000000006; };
+		B15000000000000000000001 = { isa = PBXBuildFile; fileRef = B15000000000000000000002; };
+		B15000000000000000000003 = { isa = PBXBuildFile; fileRef = B15000000000000000000004; };
+		A15000000000000000000042 = {
+			isa = PBXBuildFile;
+			fileRef = A15000000000000000000041;
+		};
+		A150000000000000000002BC = {
+			isa = PBXBuildFile;
+			fileRef = A150000000000000000000C8;
+		};
+		A150000000000000000002BD = {
+			isa = PBXBuildFile;
+			fileRef = A150000000000000000000C9;
+		};
+		A150000000000000000002BE = {
+			isa = PBXBuildFile;
+			fileRef = A150000000000000000000CA;
+		};
+		A150000000000000000002BF = {
+			isa = PBXBuildFile;
+			fileRef = A150000000000000000000CB;
+		};
+		A150000000000000000002C0 = {
+			isa = PBXBuildFile;
+			fileRef = A150000000000000000000CC;
+		};
+		A150000000000000000002C1 = {
+			isa = PBXBuildFile;
+			fileRef = A150000000000000000000CD;
+		};
+		A150000000000000000002C2 = {
+			isa = PBXBuildFile;
+			fileRef = A150000000000000000000CE;
+		};
+		A150000000000000000002C3 = {
+			isa = PBXBuildFile;
+			fileRef = A150000000000000000000CF;
+		};
+		A150000000000000000002C4 = {
+			isa = PBXBuildFile;
+			fileRef = A150000000000000000000D0;
+		};
+		A150000000000000000002C5 = {
+			isa = PBXBuildFile;
+			fileRef = A150000000000000000000D1;
+		};
+		A150000000000000000002C7 = {
+			isa = PBXBuildFile;
+			fileRef = A150000000000000000000D3;
+		};
+		A150000000000000000002C8 = {
+			isa = PBXBuildFile;
+			fileRef = A150000000000000000000D4;
+		};
+		A15000000000000000000320 = {
+			isa = PBXBuildFile;
+			fileRef = A1500000000000000000012C;
+		};
+/* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		A15000000000000000000004 = {
+			isa = PBXContainerItemProxy;
+			containerPortal = A15000000000000000000001;
+			proxyType = 1;
+			remoteGlobalIDString = A15000000000000000000002;
+			remoteInfo = Nota;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXFileReference section */
+		B15000000000000000000006 = { isa = PBXFileReference; lastKnownFileType = folder; path = NotaTests/Fixtures; sourceTree = SOURCE_ROOT; };
+		B15000000000000000000002 = { isa = PBXFileReference; lastKnownFileType = wrapper.xcframework; path = Vendor/whisper.xcframework; sourceTree = "<group>"; };
+		B15000000000000000000004 = { isa = PBXFileReference; lastKnownFileType = folder; path = Models; sourceTree = "<group>"; };
+		A1500000000000000000003E = {
+			isa = PBXFileReference;
+			explicitFileType = wrapper.application;
+			includeInIndex = 0;
+			path = Nota.app;
+			sourceTree = BUILT_PRODUCTS_DIR;
+		};
+		A1500000000000000000003F = {
+			isa = PBXFileReference;
+			explicitFileType = wrapper.cfbundle;
+			includeInIndex = 0;
+			path = NotaTests.xctest;
+			sourceTree = BUILT_PRODUCTS_DIR;
+		};
+		A15000000000000000000041 = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.text-based-dylib-definition;
+			name = libsqlite3.tbd;
+			path = usr/lib/libsqlite3.tbd;
+			sourceTree = SDKROOT;
+		};
+		A150000000000000000000C8 = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = Domain.swift;
+			sourceTree = "<group>";
+		};
+		A150000000000000000000C9 = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = Editor.swift;
+			sourceTree = "<group>";
+		};
+		A150000000000000000000CA = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = Ledger.swift;
+			sourceTree = "<group>";
+		};
+		A150000000000000000000CB = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = NotaApp.swift;
+			sourceTree = "<group>";
+		};
+		A150000000000000000000CC = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = Notebook.swift;
+			sourceTree = "<group>";
+		};
+		A150000000000000000000CD = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = Recording.swift;
+			sourceTree = "<group>";
+		};
+		A150000000000000000000CE = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = Revision.swift;
+			sourceTree = "<group>";
+		};
+		A150000000000000000000CF = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = SettingsView.swift;
+			sourceTree = "<group>";
+		};
+		A150000000000000000000D0 = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = Sync.swift;
+			sourceTree = "<group>";
+		};
+		A150000000000000000000D1 = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = Transcription.swift;
+			sourceTree = "<group>";
+		};
+		A150000000000000000000D2 = {
+			isa = PBXFileReference;
+			lastKnownFileType = text.plist.xml;
+			path = Info.plist;
+			sourceTree = "<group>";
+		};
+		A150000000000000000000D3 = {
+			isa = PBXFileReference;
+			lastKnownFileType = folder.assetcatalog;
+			path = Assets.xcassets;
+			sourceTree = "<group>";
+		};
+		A150000000000000000000D4 = {
+			isa = PBXFileReference;
+			lastKnownFileType = text.xml;
+			path = PrivacyInfo.xcprivacy;
+			sourceTree = "<group>";
+		};
+		A1500000000000000000012C = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = NotaTests.swift;
+			sourceTree = "<group>";
+		};
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		A1500000000000000000002A = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = ( A15000000000000000000042, B15000000000000000000001, );
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A1500000000000000000002B = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = ( );
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		A15000000000000000000014 = {
+			isa = PBXGroup;
+			children = ( A15000000000000000000015, A15000000000000000000016, A15000000000000000000018, A15000000000000000000017, B15000000000000000000002, B15000000000000000000004, );
+			sourceTree = "<group>";
+		};
+		A15000000000000000000017 = {
+			isa = PBXGroup;
+			children = ( A1500000000000000000003E, A1500000000000000000003F, );
+			name = Products;
+			sourceTree = "<group>";
+		};
+		A15000000000000000000018 = {
+			isa = PBXGroup;
+			children = ( A15000000000000000000041, );
+			name = Frameworks;
+			sourceTree = "<group>";
+		};
+		A15000000000000000000015 = {
+			isa = PBXGroup;
+			children = ( A150000000000000000000C8, A150000000000000000000C9, A150000000000000000000CA, A150000000000000000000CB, A150000000000000000000CC, A150000000000000000000CD, A150000000000000000000CE, A150000000000000000000CF, A150000000000000000000D0, A150000000000000000000D1, A150000000000000000000D2, A150000000000000000000D3, A150000000000000000000D4, );
+			path = Nota;
+			sourceTree = "<group>";
+		};
+		A15000000000000000000016 = {
+			isa = PBXGroup;
+			children = ( A1500000000000000000012C, );
+			path = NotaTests;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		A15000000000000000000002 = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = A1500000000000000000000B;
+			buildPhases = ( A15000000000000000000020, A1500000000000000000002A, A15000000000000000000034, );
+			buildRules = ( );
+			dependencies = ( );
+			name = Nota;
+			productName = Nota;
+			productReference = A1500000000000000000003E;
+			productType = com.apple.product-type.application;
+		};
+		A15000000000000000000003 = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = A1500000000000000000000C;
+			buildPhases = ( A15000000000000000000021, A1500000000000000000002B, A15000000000000000000035, );
+			buildRules = ( );
+			dependencies = ( A15000000000000000000005, );
+			name = NotaTests;
+			productName = NotaTests;
+			productReference = A1500000000000000000003F;
+			productType = com.apple.product-type.bundle.unit-test;
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		A15000000000000000000001 = {
+			isa = PBXProject;
+			attributes = { BuildIndependentTargetsInParallel = YES; LastSwiftUpdateCheck = 2600; LastUpgradeCheck = 2600; TargetAttributes = { A15000000000000000000002 = { CreatedOnToolsVersion = 26.0; ProvisioningStyle = Automatic; }; A15000000000000000000003 = { CreatedOnToolsVersion = 26.0; TestTargetID = A15000000000000000000002; }; }; };
+			buildConfigurationList = A1500000000000000000000A;
+			compatibilityVersion = "Xcode 14.0";
+			developmentRegion = pt-BR;
+			hasScannedForEncodings = 0;
+			knownRegions = ( "pt-BR", "Base", );
+			mainGroup = A15000000000000000000014;
+			productRefGroup = A15000000000000000000017;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = ( A15000000000000000000002, A15000000000000000000003, );
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		A15000000000000000000034 = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = ( A150000000000000000002C7, A150000000000000000002C8, B15000000000000000000003, );
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A15000000000000000000035 = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = ( B15000000000000000000005, );
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		A15000000000000000000020 = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = ( A150000000000000000002BC, A150000000000000000002BD, A150000000000000000002BE, A150000000000000000002BF, A150000000000000000002C0, A150000000000000000002C1, A150000000000000000002C2, A150000000000000000002C3, A150000000000000000002C4, A150000000000000000002C5, );
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A15000000000000000000021 = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = ( A15000000000000000000320, );
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		A15000000000000000000005 = {
+			isa = PBXTargetDependency;
+			target = A15000000000000000000002;
+			targetProxy = A15000000000000000000004;
+		};
+/* End PBXTargetDependency section */
+
+/* Begin XCBuildConfiguration section */
+		A15000000000000000000064 = {
+			isa = XCBuildConfiguration;
+			buildSettings = { ALWAYS_SEARCH_USER_PATHS = NO; CLANG_ENABLE_MODULES = YES; CLANG_ENABLE_OBJC_ARC = YES; ENABLE_USER_SCRIPT_SANDBOXING = YES; SDKROOT = iphoneos; SUPPORTED_PLATFORMS = "iphoneos iphonesimulator"; IPHONEOS_DEPLOYMENT_TARGET = 26.0; TARGETED_DEVICE_FAMILY = 1; SWIFT_VERSION = 5.0; SWIFT_STRICT_CONCURRENCY = minimal; SUPPORTS_MACCATALYST = NO; CODE_SIGN_STYLE = Automatic; PRODUCT_NAME = "$(TARGET_NAME)"; CURRENT_PROJECT_VERSION = 1; MARKETING_VERSION = 1.0; DEBUG_INFORMATION_FORMAT = dwarf; SWIFT_OPTIMIZATION_LEVEL = -Onone; ENABLE_TESTABILITY = YES; ONLY_ACTIVE_ARCH = YES; SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG $(inherited)"; };
+			name = Debug;
+		};
+		A1500000000000000000006E = {
+			isa = XCBuildConfiguration;
+			buildSettings = { ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon; GENERATE_INFOPLIST_FILE = NO; INFOPLIST_FILE = Nota/Info.plist; PRODUCT_BUNDLE_IDENTIFIER = pessoal.nota.iphone; LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks"; ENABLE_PREVIEWS = YES; SWIFT_EMIT_LOC_STRINGS = YES; };
+			name = Debug;
+		};
+		A15000000000000000000078 = {
+			isa = XCBuildConfiguration;
+			buildSettings = { GENERATE_INFOPLIST_FILE = YES; PRODUCT_BUNDLE_IDENTIFIER = pessoal.nota.iphone.tests; LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks @loader_path/Frameworks"; TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Nota.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/Nota"; BUNDLE_LOADER = "$(TEST_HOST)"; };
+			name = Debug;
+		};
+		A15000000000000000000065 = {
+			isa = XCBuildConfiguration;
+			buildSettings = { ALWAYS_SEARCH_USER_PATHS = NO; CLANG_ENABLE_MODULES = YES; CLANG_ENABLE_OBJC_ARC = YES; ENABLE_USER_SCRIPT_SANDBOXING = YES; SDKROOT = iphoneos; SUPPORTED_PLATFORMS = "iphoneos iphonesimulator"; IPHONEOS_DEPLOYMENT_TARGET = 26.0; TARGETED_DEVICE_FAMILY = 1; SWIFT_VERSION = 5.0; SWIFT_STRICT_CONCURRENCY = minimal; SUPPORTS_MACCATALYST = NO; CODE_SIGN_STYLE = Automatic; PRODUCT_NAME = "$(TARGET_NAME)"; CURRENT_PROJECT_VERSION = 1; MARKETING_VERSION = 1.0; DEBUG_INFORMATION_FORMAT = dwarf-with-dsym; SWIFT_OPTIMIZATION_LEVEL = -O; ENABLE_TESTABILITY = NO; ONLY_ACTIVE_ARCH = NO; SWIFT_COMPILATION_MODE = wholemodule; };
+			name = Release;
+		};
+		A1500000000000000000006F = {
+			isa = XCBuildConfiguration;
+			buildSettings = { ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon; GENERATE_INFOPLIST_FILE = NO; INFOPLIST_FILE = Nota/Info.plist; PRODUCT_BUNDLE_IDENTIFIER = pessoal.nota.iphone; LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks"; ENABLE_PREVIEWS = YES; SWIFT_EMIT_LOC_STRINGS = YES; };
+			name = Release;
+		};
+		A15000000000000000000079 = {
+			isa = XCBuildConfiguration;
+			buildSettings = { GENERATE_INFOPLIST_FILE = YES; PRODUCT_BUNDLE_IDENTIFIER = pessoal.nota.iphone.tests; LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks @loader_path/Frameworks"; TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Nota.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/Nota"; BUNDLE_LOADER = "$(TEST_HOST)"; };
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		A1500000000000000000000A = {
+			isa = XCConfigurationList;
+			buildConfigurations = ( A15000000000000000000064, A15000000000000000000065, );
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		A1500000000000000000000B = {
+			isa = XCConfigurationList;
+			buildConfigurations = ( A1500000000000000000006E, A1500000000000000000006F, );
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		A1500000000000000000000C = {
+			isa = XCConfigurationList;
+			buildConfigurations = ( A15000000000000000000078, A15000000000000000000079, );
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = A15000000000000000000001;
+}

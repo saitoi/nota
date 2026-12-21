@@ -1,0 +1,32 @@
+test_config_and_token_privacy (test_cli.Commands.test_config_and_token_privacy) ... ok
+test_editor_preserves_concurrent_changes (test_cli.Commands.test_editor_preserves_concurrent_changes) ... ok
+test_input_validation_and_terminal_safety (test_cli.Commands.test_input_validation_and_terminal_safety) ... ok
+test_keychain_commands_never_use_tokens_in_argv (test_cli.Commands.test_keychain_commands_never_use_tokens_in_argv) ... ok
+test_markdown_and_search (test_cli.Commands.test_markdown_and_search) ... ok
+test_origins (test_cli.Commands.test_origins) ... ok
+test_trash_history_and_cancel (test_cli.Commands.test_trash_history_and_cancel) ... ok
+test_rejected_operations_are_retried_identically (test_cli.HttpFailures.test_rejected_operations_are_retried_identically) ... ok
+test_timeout_and_offline_mode (test_cli.HttpFailures.test_timeout_and_offline_mode) ... ok
+test_edit_during_post_and_duplicate_ack (test_cli.Transactions.test_edit_during_post_and_duplicate_ack) ... ok
+test_edit_while_get_and_local_delete_conflict (test_cli.Transactions.test_edit_while_get_and_local_delete_conflict) ... ok
+test_invalid_ack_keeps_exact_payload (test_cli.Transactions.test_invalid_ack_keeps_exact_payload) ... ok
+test_outbox_rollback (test_cli.Transactions.test_outbox_rollback) ... ok
+test_page_atomicity_and_replay (test_cli.Transactions.test_page_atomicity_and_replay) ... ok
+test_preserve_latest_local_against_remote_deletion (test_cli.Transactions.test_preserve_latest_local_against_remote_deletion) ... ok
+test_concurrent_edit_blocks_acceptance (test_summary.SummaryTests.test_concurrent_edit_blocks_acceptance) ... ok
+test_discard_preserves_note (test_summary.SummaryTests.test_discard_preserves_note) ... ok
+test_engine_launch_failure_is_a_controlled_error (test_summary.SummaryTests.test_engine_launch_failure_is_a_controlled_error) ... ok
+test_failed_generation_keeps_previous_proposal (test_summary.SummaryTests.test_failed_generation_keeps_previous_proposal) ... ok
+test_inference_does_not_inherit_logging_or_remote_settings (test_summary.SummaryTests.test_inference_does_not_inherit_logging_or_remote_settings) ... ok
+test_llama_accepts_only_complete_json_with_known_end_marker (test_summary.SummaryTests.test_llama_accepts_only_complete_json_with_known_end_marker) ... ok
+test_model_output_requires_complete_json (test_summary.SummaryTests.test_model_output_requires_complete_json) ... ok
+test_proposal_is_private_and_acceptance_preserves_original (test_summary.SummaryTests.test_proposal_is_private_and_acceptance_preserves_original) ... ok
+test_invalid_timeout_rejected (test_voice.LocalVoiceTests.test_invalid_timeout_rejected) ... ok
+test_local_transcript_and_private_process (test_voice.LocalVoiceTests.test_local_transcript_and_private_process) ... ok
+test_preview_does_not_enqueue_and_save_is_explicit (test_voice.LocalVoiceTests.test_preview_does_not_enqueue_and_save_is_explicit) ... ok
+test_timeout_preserves_audio (test_voice.LocalVoiceTests.test_timeout_preserves_audio) ... ok
+
+----------------------------------------------------------------------
+Ran 27 tests in 17.855s
+
+OK

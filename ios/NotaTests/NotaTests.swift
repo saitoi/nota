@@ -1,0 +1,299 @@
+import AVFoundation
+import Foundation
+import XCTest
+@testable import Nota
+
+final class NotaTests: XCTestCase {
+    func testNotesAreGroupedByLocalDayWithLatestTimeFirst() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try XCTUnwrap(TimeZone(secondsFromGMT: -3 * 3600))
+        let formatter = ISO8601DateFormatter()
+        var evening = Note()
+        evening.modified = try XCTUnwrap(formatter.date(from: "2026-12-21T02:50:00Z"))
+        var morning = Note()
+        morning.modified = try XCTUnwrap(formatter.date(from: "2026-12-20T12:00:00Z"))
+        var nextDay = Note()
+        nextDay.modified = try XCTUnwrap(formatter.date(from: "2026-12-21T03:10:00Z"))
+        let groups = NoteDay.grouped([morning, evening, nextDay], calendar: calendar)
+        XCTAssertEqual(groups.count, 2)
+        XCTAssertEqual(groups[0].notes.map(\.id), [nextDay.id])
+        XCTAssertEqual(groups[1].notes.map(\.id), [evening.id, morning.id])
+        XCTAssertEqual(groups[1].latest, evening.modified)
+        XCTAssertEqual(calendar.component(.day, from: groups[1].id), 20)
+    }
+
+    func testDayGroupingHandlesEmptyInputAndStableOrdering() {
+        XCTAssertTrue(NoteDay.grouped([]).isEmpty)
+        var first = Note()
+        first.id = "a"
+        var second = Note()
+        second.id = "b"
+        second.modified = first.modified
+        XCTAssertEqual(NoteDay.grouped([second, first]).first?.notes.map(\.id), ["a", "b"])
+    }
+
+    func testDayGroupingChangesWhenTimeZoneChanges() throws {
+        var utc = Calendar(identifier: .gregorian)
+        utc.timeZone = try XCTUnwrap(TimeZone(secondsFromGMT: 0))
+        var local = utc
+        local.timeZone = try XCTUnwrap(TimeZone(secondsFromGMT: -3 * 3600))
+        let formatter = ISO8601DateFormatter()
+        var first = Note()
+        first.modified = try XCTUnwrap(formatter.date(from: "2026-12-20T23:30:00Z"))
+        var second = Note()
+        second.modified = try XCTUnwrap(formatter.date(from: "2026-12-21T01:30:00Z"))
+        XCTAssertEqual(NoteDay.grouped([first, second], calendar: utc).count, 2)
+        XCTAssertEqual(NoteDay.grouped([first, second], calendar: local).count, 1)
+    }
+
+    func testBundledWhisperTranscribesSyntheticPortugueseLocally() async throws {
+        let fixture = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "parte-0001", withExtension: "caf", subdirectory: "Fixtures"))
+        let directory = try folder()
+        let audio = directory.appendingPathComponent("parte-0001.caf")
+        try FileManager.default.copyItem(at: fixture, to: audio)
+        let before = try Data(contentsOf: audio)
+        let readiness = try await LocalSpeech.prepare(install: false)
+        XCTAssertTrue(readiness.contains("Whisper"))
+        let result = try await LocalSpeech.transcribe(directory)
+        XCTAssertGreaterThan(result.text.count, 20)
+        XCTAssertFalse(result.damaged)
+        XCTAssertEqual(try Data(contentsOf: audio), before)
+    }
+
+    func testSummaryKeepsTranscriptAndRequiresCurrentVersion() throws {
+        var note = Note()
+        note.body = "Não pagar os R$ 1.500 antes de sexta. Perguntar à Ana se o host é o kvm02."
+        note.changed()
+        let original = note.body
+        note.summary = NoteSummary(source: original, version: note.version,
+                                   title: "Pagamento e host", text: "Confirmar os detalhes antes de pagar.")
+        var edited = note
+        edited.body += " Alteração posterior."
+        edited.changed()
+        XCTAssertThrowsError(try edited.acceptSummary())
+        XCTAssertTrue(edited.body.hasSuffix("Alteração posterior."))
+        try note.acceptSummary()
+        XCTAssertEqual(note.title, "Pagamento e host")
+        XCTAssertTrue(note.body.hasSuffix(original))
+        XCTAssertTrue(note.body.hasPrefix("## Resumo"))
+        XCTAssertNil(note.summary)
+        XCTAssertEqual(note.pending?.body, note.body)
+    }
+
+    func testExistingNotesDecodeWithoutSummaryAndProposalSurvivesRestart() throws {
+        let encoded = try JSONEncoder().encode(Note())
+        XCTAssertNil(try JSONDecoder().decode(Note.self, from: encoded).summary)
+        let root = try folder()
+        let database = try Ledger(root: root)
+        let identifier = try database.create(voice: true).id
+        try database.update(identifier) {
+            $0.body = "Transcrição de teste"
+            $0.summary = NoteSummary(source: $0.body, version: $0.version, title: "Teste", text: "Resumo")
+        }
+        let reopened = try Ledger(root: root)
+        XCTAssertEqual(reopened.notes[identifier]?.summary?.text, "Resumo")
+        XCTAssertNil(try reopened.prepare(identifier))
+    }
+
+    private func folder() throws -> URL {
+        let path = FileManager.default.temporaryDirectory.appendingPathComponent(newID(), isDirectory: true)
+        try FileManager.default.createDirectory(at: path, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: path) }
+        return path
+    }
+
+    private func server(_ id: String, _ rev: Int, _ body: String, deleted: Bool = false) -> RemoteNote {
+        RemoteNote(id: id, rev: rev, title: "", body: body, deleted: deleted, updatedAt: "2026-12-20T12:30:00Z")
+    }
+
+    func testInterruptedCaptureCanReopenWithoutUpload() throws {
+        let root = try folder()
+        let db = try Ledger(root: root)
+        let id = try db.create(voice: true).id
+        let next = try Ledger(root: root)
+        try next.recover()
+        XCTAssertEqual(next.notes[id]?.voice?.state, .interrupted)
+        XCTAssertNil(try next.prepare(id))
+    }
+
+    func testVoiceNeedsConfirmationAndSerializesOnlyPublicFields() throws {
+        let db = try Ledger(root: folder())
+        let id = try db.create(voice: true).id
+        try db.update(id) {
+            $0.voice?.state = .processing
+            $0.record("fala privada", startingAt: 0)
+            $0.review = Review(source: "fala privada", version: $0.version, suggestion: "sugestão")
+            $0.body = "versão editada"
+            $0.changed()
+        }
+        XCTAssertNil(try db.prepare(id))
+        try db.update(id) { $0.voice?.confirmed = true; $0.changed() }
+        let operation = try XCTUnwrap(db.prepare(id))
+        let data = try JSONEncoder().encode(operation)
+        let wire = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        XCTAssertEqual(Set(wire.keys), ["id", "opId", "base", "title", "body", "deleted"])
+        XCTAssertEqual(wire["body"] as? String, "versão editada")
+        XCTAssertEqual(db.notes[id]?.voice?.original, "fala privada")
+        XCTAssertEqual(db.notes[id]?.review?.suggestion, "sugestão")
+    }
+
+    func testVoiceEditedDuringRecognitionPreservesBothTexts() throws {
+        var note = Note(voice: Voice(state: .processing))
+        note.body = "Texto posterior"
+        note.changed()
+        note.record("Original", startingAt: 0)
+        XCTAssertEqual(note.body, "Texto posterior")
+        XCTAssertEqual(note.voice?.original, "Original")
+        XCTAssertFalse(note.hasChanges)
+        note.record("Não substituir", startingAt: 1)
+        XCTAssertEqual(note.voice?.original, "Original")
+    }
+
+    func testResponseLostAndEditDuringSendSurviveRestart() throws {
+        let root = try folder()
+        let db = try Ledger(root: root)
+        let id = try db.create().id
+        try db.update(id) { $0.body = "A"; $0.changed() }
+        let first = try XCTUnwrap(db.prepare(id))
+        try db.update(id) { $0.body = "B"; $0.changed() }
+        let restarted = try Ledger(root: root)
+        XCTAssertEqual(try restarted.prepare(id), first)
+        try restarted.update(id) { try $0.acknowledge(first, with: server(id, 1, "A"), rejected: false) }
+        let second = try XCTUnwrap(restarted.prepare(id))
+        XCTAssertNotEqual(first.opId, second.opId)
+        XCTAssertEqual(second.body, "B")
+        XCTAssertEqual(second.base, 1)
+        XCTAssertEqual(restarted.notes[id]?.isSynced, false)
+        try restarted.update(id) { try $0.acknowledge(second, with: server(id, 2, "B"), rejected: false) }
+        XCTAssertEqual(restarted.notes[id]?.isSynced, true)
+    }
+
+    func testFailedTransactionRollsBackQueueAndText() throws {
+        let root = try folder()
+        let db = try Ledger(root: root)
+        let id = try db.create().id
+        try db.update(id) { $0.body = "Salvo"; $0.changed() }
+        let pending = db.notes[id]?.pending
+        XCTAssertThrowsError(try db.update(id, archiveOld: true) {
+            $0.title = String(repeating: "á", count: 513)
+            $0.changed()
+        })
+        let disk = try Ledger(root: root)
+        XCTAssertEqual(disk.notes[id]?.pending, pending)
+        XCTAssertEqual(disk.notes[id]?.title, "")
+        XCTAssertTrue(try disk.history(id).isEmpty)
+    }
+
+    func testPageAndCursorCommitTogether() throws {
+        let root = try folder()
+        let db = try Ledger(root: root)
+        let id = newID()
+        let a = server(id, 1, "V1")
+        let bad = server("identificador inválido", 2, "Inválida")
+        XCTAssertThrowsError(try db.apply(ChangePage(notes: [a, bad], cursor: 2, hasMore: false)))
+        let disk = try Ledger(root: root)
+        XCTAssertEqual(disk.settings.cursor, 0)
+        XCTAssertNil(disk.notes[id])
+        try disk.apply(ChangePage(notes: [a, server(id, 2, "V1", deleted: true)], cursor: 2, hasMore: false))
+        try disk.apply(ChangePage(notes: [a], cursor: 3, hasMore: false))
+        let next = try Ledger(root: root)
+        XCTAssertEqual(next.settings.cursor, 3)
+        XCTAssertEqual(next.notes[id]?.isTrashed, true)
+        XCTAssertEqual(next.notes[id]?.rev, 2)
+        XCTAssertEqual(try next.history(id).first?.body, "V1")
+    }
+
+    func testRemoteDeleteConflictsWithLocalEditAndCanMerge() throws {
+        let db = try Ledger(root: folder())
+        let id = newID()
+        try db.apply(ChangePage(notes: [server(id, 1, "Base")], cursor: 1, hasMore: false))
+        try db.update(id) { $0.body = "Local"; $0.changed() }
+        let op = try XCTUnwrap(db.prepare(id))
+        let remote = server(id, 2, "Base", deleted: true)
+        try db.update(id) { try $0.acknowledge(op, with: remote, rejected: true) }
+        try db.apply(ChangePage(notes: [remote], cursor: 2, hasMore: false))
+        XCTAssertEqual(db.notes[id]?.conflict, remote)
+        XCTAssertEqual(db.notes[id]?.body, "Local")
+        XCTAssertNil(try db.prepare(id))
+        try db.update(id, archiveOld: true) {
+            try $0.resolve(usingRemote: false, expected: remote, merged: "Local e Base")
+        }
+        let merged = try XCTUnwrap(db.prepare(id))
+        XCTAssertEqual(merged.base, 2)
+        XCTAssertFalse(merged.deleted)
+        XCTAssertEqual(merged.body, "Local e Base")
+    }
+
+    func testLocalDeletionRemainsVisibleUntilConflictIsResolved() throws {
+        let db = try Ledger(root: folder())
+        let id = newID()
+        try db.apply(ChangePage(notes: [server(id, 1, "Base")], cursor: 1, hasMore: false))
+        try db.update(id) { $0.deleted = true; $0.changed() }
+        let remote = server(id, 2, "Remota")
+        try db.apply(ChangePage(notes: [remote], cursor: 2, hasMore: false))
+        XCTAssertEqual(db.notes[id]?.isTrashed, false)
+        try db.update(id) { try $0.resolve(usingRemote: true, expected: remote) }
+        XCTAssertEqual(db.notes[id]?.body, "Remota")
+        XCTAssertEqual(db.notes[id]?.isSynced, true)
+    }
+
+    func testOriginAndCredentialBoundary() throws {
+        XCTAssertEqual(try SyncAPI.validate("https://notas.example/"), "https://notas.example")
+        XCTAssertEqual(try SyncAPI.validate("http://127.0.0.1:8800"), "http://127.0.0.1:8800")
+        XCTAssertNoThrow(try SyncAPI.validate("http://[::1]:8800"))
+        for url in ["http://notas.example", "http://localhost.example", "https://user@host",
+                    "https://host?token=x", "https://host/rota", "file:///arquivo"] {
+            XCTAssertThrowsError(try SyncAPI.validate(url))
+        }
+        let db = try Ledger(root: folder())
+        try db.configure { $0.origin = "https://notas.example" }
+        XCTAssertThrowsError(try db.configure { $0.origin = "https://outro.example" })
+    }
+
+    func testRevisaoCritica() {
+        let input = "Não pagar os R$ 1.500 antes de sexta. Perguntar à Ana se o host é o kvm02"
+        XCTAssertTrue(Reviewer.safe(input, input + "."))
+        for (old, new) in [("Não ", ""), ("1.500", "150"), ("sexta", "quinta"),
+                           ("Ana", "Bia"), ("kvm02", "kvm03"), ("Perguntar à Ana se o host", "O host")] {
+            XCTAssertFalse(Reviewer.safe(input, input.replacingOccurrences(of: old, with: new)))
+        }
+        XCTAssertFalse(Reviewer.safe(input, input + ". Sim, é esse."))
+        XCTAssertFalse(Reviewer.safe(input, String(input.prefix(45))))
+        XCTAssertTrue(Reviewer.safe("As nota foi salva", "As notas foram salvas."))
+        XCTAssertTrue(Reviewer.safe("Vou fazer fazer isso", "Vou fazer isso."))
+    }
+
+    func testLongNotesAreSplitWithoutLoss() throws {
+        let value = String(repeating: "Vou escrever aqui. ", count: 181) + "\n\nFim."
+        let blocks = try Reviewer.blocks(value)
+        XCTAssertGreaterThan(blocks.count, 1)
+        XCTAssertEqual(blocks.map { $0.0 + $0.1 }.joined(), value)
+        XCTAssertTrue(blocks.allSatisfy { $0.0.count <= 1100 })
+    }
+
+    func testMarkdownHasNoPrivateMetadata() {
+        let note = Note(title: "Nota", body: "Texto", voice: Voice(original: "bruto"))
+        XCTAssertEqual(MarkdownFile(note).text, "# Nota\n\nTexto")
+    }
+
+    func testAudioPartsReopenInOrderAndOriginalsSurviveJoin() throws {
+        let root = try folder()
+        let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 16_000, channels: 1))
+        for number in [2, 0, 1] {
+            let url = root.appendingPathComponent(String(format: "parte-%08d.caf", number))
+            let output = try AVAudioFile(forWriting: url, settings: format.settings)
+            let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 1600))
+            buffer.frameLength = 1600
+            for i in 0..<1600 { buffer.floatChannelData?[0][i] = Float(number) * 0.1 }
+            try output.write(from: buffer)
+            output.close()
+        }
+        let clips = try Clips.readable(in: root)
+        XCTAssertFalse(clips.damaged)
+        XCTAssertEqual(clips.files.first?.lastPathComponent, "parte-00000000.caf")
+        let result = root.appendingPathComponent("copia.caf")
+        try Clips.join(clips.files, to: result)
+        XCTAssertEqual(try AVAudioFile(forReading: result).length, 4800)
+        XCTAssertEqual(try Clips.files(in: root).count, 3)
+    }
+}
