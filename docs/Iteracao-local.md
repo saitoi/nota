@@ -97,3 +97,9 @@ A WER conta "9" contra "nove" e "R$ 1.500" contra "mil e quinhentos" como erro, 
 - Escolher o modelo do iPhone (base ou turbo, +406 MiB no app) depois de testar com voz real.
 - Medir o turbo na CPU do VPS real.
 - Foundation Models continua `modelNotReady` neste Mac.
+
+## Modelo do iPhone: large-v3-turbo-q5_0
+
+Por decisão do titular, `ios/Models` passou a conter `ggml-large-v3-turbo-q5_0.bin` (547 MiB); o `base` continua em `~/Library/Application Support/NotaModels`. O app no simulador ocupa 560 MiB. A biblioteca do iPhone inclui Metal com shaders embutidos e Accelerate.
+
+No Mac, o trecho de teste de 7,3 s levou 2,7 s com Metal e 8,4 s só com CPU, com transcrição correta ("R$ 1.500", "sexta", "Ana", "KVM02"). No simulador, que desliga a GPU, o mesmo trecho levou 84 s; isso não representa o aparelho. Tempo, memória e bateria no iPhone ainda precisam de medição física.

@@ -21,7 +21,8 @@ Para iOS, na raiz do Nota:
 ```sh
 bash macos/preparar_whisper.sh /caminho/whisper.cpp
 mkdir -p ios/Models
-cp /caminho/whisper.cpp/models/ggml-base.bin ios/Models/
+bash models/download-ggml-model.sh large-v3-turbo-q5_0   # na pasta do whisper.cpp
+cp /caminho/whisper.cpp/models/ggml-large-v3-turbo-q5_0.bin ios/Models/
 bash macos/validar.sh --abrir
 ```
 

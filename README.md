@@ -44,9 +44,9 @@ O iniciador abre uma conversa de terminal quando o Codex CLI está disponível. 
 
 ## Teste no iPhone
 
-A revisão local está registrada em [Iteração local](docs/Iteracao-local.md). Nesta cópia, o projeto usa Whisper.cpp embarcado e o modelo multilíngue `base` em `ios/Models`. O modelo aumenta o app em aproximadamente 141 MiB e funciona sem download no telefone. A precisão em nomes e termos técnicos ainda está em avaliação. Após a transcrição, o modelo local da Apple tenta sugerir título e resumo, quando disponível. Confira a proposta no editor antes de aceitar.
+A revisão local está registrada em [Iteração local](docs/Iteracao-local.md). Nesta cópia, o projeto usa Whisper.cpp embarcado e o modelo multilíngue `large-v3-turbo-q5_0` em `ios/Models`. O modelo aumenta o app em aproximadamente 547 MiB e funciona sem download no telefone. O app usa qualquer `ggml-*.bin` dessa pasta; para voltar ao `base` (141 MiB, menos preciso), troque o arquivo e recompile. Após a transcrição, o modelo local da Apple tenta sugerir título e resumo, quando disponível. Confira a proposta no editor antes de aceitar.
 
-Para reconstruir a dependência a partir do código oficial de Whisper.cpp v1.9.6, use `bash macos/preparar_whisper.sh CAMINHO_DO_WHISPER_CPP`. O script requer CMake e Xcode e gera `ios/Vendor/whisper.xcframework`. Coloque o modelo multilíngue `ggml-base.bin` em `ios/Models` antes de compilar. As dependências geradas e os modelos não estão incluídos no ZIP original de Downloads.
+Para reconstruir a dependência a partir do código oficial de Whisper.cpp v1.9.6, use `bash macos/preparar_whisper.sh CAMINHO_DO_WHISPER_CPP`. O script requer CMake e Xcode e gera `ios/Vendor/whisper.xcframework`. Coloque um modelo multilíngue, como `ggml-large-v3-turbo-q5_0.bin`, em `ios/Models` antes de compilar. As dependências geradas e os modelos não estão incluídos no ZIP original de Downloads.
 
 1. No Xcode, abra `ios/Nota.xcodeproj`. Em **Signing & Capabilities** do alvo Nota, mantenha a assinatura automática e escolha sua equipe pessoal. Se necessário troque o identificador de pacote por outro único e estável. Não mude o identificador depois de guardar notas importantes.
 2. Conecte o iPhone, confirme a confiança e o Modo de Desenvolvedor se o sistema solicitar. Escolha o iPhone como destino do esquema Nota e use Run. Consulte [a orientação da Apple sobre dispositivos](https://developer.apple.com/documentation/xcode/running-your-app-in-simulator-or-on-a-device) e [a validade da assinatura pessoal](https://developer.apple.com/br/help/account/basics/about-your-developer-account/). Com assinatura gratuita é preciso recompilar e reinstalar quando o perfil de sete dias expira.
@@ -59,7 +59,7 @@ Para reconstruir a dependência a partir do código oficial de Whisper.cpp v1.9.
 Com Whisper.cpp instalado localmente, confira uma gravação em português com o comando abaixo. O arquivo original é preservado. O comando mostra a transcrição sem criar uma nota. Acrescente `--save` para confirmar a criação após conferir o resultado. A sincronização posterior segue a configuração habitual da CLI.
 
 ```sh
-nota transcribe gravacao.wav --model "$HOME/Library/Application Support/NotaModels/ggml-base.bin"
+nota transcribe gravacao.wav --model "$HOME/Library/Application Support/NotaModels/ggml-large-v3-turbo-q5_0.bin"
 ```
 
 O executável é procurado no PATH e em `~/.local/share/nota-whisper/bin/whisper-cli`. Para outro local, use `--whisper /caminho/whisper-cli`. Em Linux ou Windows, forneça o caminho do modelo local e do executável correspondente. Não há download automático nem envio de áudio.
