@@ -103,3 +103,17 @@ A WER conta "9" contra "nove" e "R$ 1.500" contra "mil e quinhentos" como erro, 
 Por decisão do titular, `ios/Models` passou a conter `ggml-large-v3-turbo-q5_0.bin` (547 MiB); o `base` continua em `~/Library/Application Support/NotaModels`. O app no simulador ocupa 560 MiB. A biblioteca do iPhone inclui Metal com shaders embutidos e Accelerate.
 
 No Mac, o trecho de teste de 7,3 s levou 2,7 s com Metal e 8,4 s só com CPU, com transcrição correta ("R$ 1.500", "sexta", "Ana", "KVM02"). No simulador, que desliga a GPU, o mesmo trecho levou 84 s; isso não representa o aparelho. Tempo, memória e bateria no iPhone ainda precisam de medição física.
+
+## iPhone físico (iPhone 17, iOS 27.0.1)
+
+Assinatura automática com a equipe pessoal. A suíte XCTest rodou no aparelho, com dados temporários: 29 testes, 1 ignorado (sincronização ao vivo), 0 falhas. O Whisper `large-v3-turbo-q5_0` com Metal transcreveu o trecho de 7,3 s em **1,8 s, incluindo o carregamento do modelo**: "Não o pagar os R$ 1.500 antes de sexta. Perguntar a Ana se o host é o KVM02." Para testar no aparelho pela linha de comando, passe `DEVELOPMENT_TEAM=<equipe>`, porque o alvo de testes não guarda a equipe.
+
+## Ajustes de interface pedidos pelo titular
+
+- Opções com reticências; botão de nova nota de texto ao lado do microfone; linhas sem a seta.
+- Deslizar uma nota para qualquer lado mostra a lixeira (move para Excluídas, recuperável). Em Excluídas, deslizar restaura.
+- Ao gravar: o botão vira Parar, a lixeira substitui Opções, o cronômetro aparece e a nota "Gravando" surge no topo da lista, com animação.
+- Gravação sem fala: a nota e o áudio são descartados, com um aviso breve.
+- O texto transcrito já nasce confirmado. O resumo é aplicado automaticamente; o título digitado pelo usuário é preservado, e a versão anterior fica no histórico.
+- Editor sem "Salvo no aparelho", "Ver original" e "Confirmar texto". O Markdown é renderizado (títulos, listas, tarefas marcáveis, ênfase) e um toque entra em edição. O botão flutuante no canto inferior direito alterna Resumo e Transcrição. "Ouvir gravação" e "Recuperar original" ficaram no menu.
+- Capturas: [lista](verificacoes/lista-ios-v2.png) e [editor](verificacoes/editor-markdown-v2.png).
