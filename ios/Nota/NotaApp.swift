@@ -15,29 +15,14 @@ struct NotaApp: App {
     }
 }
 
-/// Só para comparar propostas visuais em capturas (NOTA_VARIANT=B no simulador). Sempre falso fora do Debug.
-enum DesignVariant {
-    static var alternative: Bool {
-        #if DEBUG
-        ProcessInfo.processInfo.environment["NOTA_VARIANT"] == "B"
-        #else
-        false
-        #endif
-    }
-}
-
-/// Barra inferior: só os botões de vidro sobre a lista (A) ou com a borda suave do iOS 26 por baixo (B).
+/// Barra inferior: botões de vidro, com a borda suave do iOS 26 esfumando a lista por baixo.
 private struct BottomBar<Bar: View>: ViewModifier {
     @ViewBuilder let bar: () -> Bar
 
     func body(content: Content) -> some View {
-        if DesignVariant.alternative {
-            content
-                .scrollEdgeEffectStyle(.soft, for: .bottom)
-                .safeAreaBar(edge: .bottom, spacing: 0) { GlassEffectContainer(spacing: 12) { bar() } }
-        } else {
-            content.safeAreaInset(edge: .bottom, spacing: 0) { bar() }
-        }
+        content
+            .scrollEdgeEffectStyle(.soft, for: .bottom)
+            .safeAreaBar(edge: .bottom, spacing: 0) { GlassEffectContainer(spacing: 12) { bar() } }
     }
 }
 

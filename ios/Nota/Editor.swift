@@ -167,13 +167,7 @@ struct Editor: View {
                         .foregroundStyle(note.isCompleted ? .secondary : .primary)
                         .disabled(note.deleted)
                 }
-                if summarized && DesignVariant.alternative {
-                    Picker("Mostrar", selection: $showTranscript.animation(.snappy)) {
-                        Text("Resumo").tag(false)
-                        Text("Transcrição").tag(true)
-                    }
-                    .pickerStyle(.segmented)
-                } else if summarized {
+                if summarized {
                     Text(showTranscript ? "Transcrição" : "Resumo")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(.secondary)
@@ -280,7 +274,7 @@ struct Editor: View {
                         .buttonBorderShape(.circle)
                         .accessibilityLabel(current && player.playing ? "Pausar áudio" : "Ouvir gravação")
                     }
-                    if summarized && !DesignVariant.alternative {
+                    if summarized {
                         Button {
                             withAnimation(.snappy) { showTranscript.toggle() }
                         } label: {
