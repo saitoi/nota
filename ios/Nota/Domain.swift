@@ -4,8 +4,14 @@ func newID() -> String { UUID().uuidString.lowercased() }
 
 struct Notice: LocalizedError {
     let message: String
-    init(_ message: String) { self.message = message }
+    /// A gravação não tem fala reconhecível: a nota vazia pode ser descartada.
+    var noSpeech = false
+    init(_ message: String, noSpeech: Bool = false) {
+        self.message = message
+        self.noSpeech = noSpeech
+    }
     var errorDescription: String? { message }
+    static let noSpeech = Notice("Nenhuma fala detectada. A gravação foi descartada.", noSpeech: true)
     static let storage = Notice("Não foi possível salvar. Confira o espaço livre e tente de novo.")
     static let invalid = Notice("Resposta inválida do servidor. A fila foi preservada.")
 }
@@ -191,6 +197,10 @@ struct Note: Identifiable, Codable {
                 if value.hasPrefix("#") {
                     value = String(value.drop(while: { $0 == "#" })).trimmingCharacters(in: .whitespaces)
                 }
+                for marker in ["- [ ] ", "- [x] ", "- ", "* ", "+ "] where value.hasPrefix(marker) {
+                    value = "• " + value.dropFirst(marker.count)
+                    break
+                }
                 return value
             }
             .filter { !$0.isEmpty }
@@ -208,26 +218,38 @@ struct Note: Identifiable, Codable {
         pending = Operation(note: self)
     }
 
-    mutating func acceptSummary() throws {
-        guard let summary, summary.version == version, summary.source == body, !deleted else {
+    /// Texto que serve de fonte para o resumo: a transcrição de uma nota já resumida, ou o corpo inteiro.
+    var summarySource: String { SummarizedBody(body)?.transcript ?? body }
+
+    /// Aplica o resumo se a nota não mudou desde a geração; o título do usuário é preservado.
+    mutating func apply(summary proposal: NoteSummary) throws {
+        guard proposal.version == version, proposal.source == summarySource, !deleted else {
             throw Notice("A nota mudou. Gere um novo resumo para preservar suas edições.")
         }
-        title = summary.title
-        body = summary.markdown
-        self.summary = nil
+        if title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { title = proposal.title }
+        body = proposal.markdown
+        summary = nil
         changed()
+    }
+
+    mutating func acceptSummary() throws {
+        guard let summary else { throw Notice("Gere o resumo novamente.") }
+        try apply(summary: summary)
     }
 
     mutating func record(_ transcript: String, startingAt input: Int) {
         guard voice?.original == nil, voice?.state == .processing else { return }
         voice?.original = transcript
         voice?.state = .ready
-        if version == input && body.isEmpty && !deleted && unconfirmed {
+        // O texto transcrito já nasce confirmado: entra na sincronização sem um toque extra.
+        let untouched = version == input && body.isEmpty && !deleted
+        voice?.confirmed = true
+        if untouched {
             body = transcript
-            changed()
         } else {
             voice?.issue = "A transcrição está em Original. Mantivemos o texto que você editou."
         }
+        changed()
     }
 
     mutating func apply(_ other: RemoteNote) throws {
@@ -299,4 +321,72 @@ struct Preferences: Codable {
     var automaticReview = false
     var cursor = 0
     var lastSuccess: Date?
+}
+
+/// Blocos de Markdown que a nota renderiza. O texto continua sendo Markdown comum.
+enum MarkdownBlock: Equatable {
+    case heading(Int, String)
+    case bullet(Int, String)
+    case numbered(Int, String, String)
+    /// Tarefa "- [ ]" ou "- [x]"; `line` é o índice da linha no texto, para marcar e desmarcar.
+    case task(Int, Bool, String, line: Int)
+    case paragraph(String)
+    case space
+
+    static func parse(_ text: String) -> [MarkdownBlock] {
+        var blocks = [MarkdownBlock]()
+        let lines = text.components(separatedBy: "\n")
+        for (index, raw) in lines.enumerated() {
+            let indent = raw.prefix { $0 == " " || $0 == "\t" }
+            let level = min(4, indent.reduce(0) { $0 + ($1 == "\t" ? 2 : 1) } / 2)
+            let line = raw.dropFirst(indent.count).trimmingCharacters(in: .whitespaces)
+            if line.isEmpty {
+                if let last = blocks.last, last != .space { blocks.append(.space) }
+                continue
+            }
+            if line.hasPrefix("#") {
+                let hashes = line.prefix { $0 == "#" }.count
+                let rest = line.dropFirst(hashes)
+                if hashes <= 6, rest.first == " " {
+                    blocks.append(.heading(hashes, rest.trimmingCharacters(in: .whitespaces)))
+                    continue
+                }
+            }
+            let lower = line.lowercased()
+            if lower.hasPrefix("- [ ] ") || lower.hasPrefix("- [x] ") || lower.hasPrefix("* [ ] ") || lower.hasPrefix("* [x] ") {
+                blocks.append(.task(level, lower.dropFirst(3).hasPrefix("x"), String(line.dropFirst(6)), line: index))
+                continue
+            }
+            if let marker = ["- ", "* ", "+ ", "• "].first(where: { line.hasPrefix($0) }) {
+                blocks.append(.bullet(level, String(line.dropFirst(marker.count))))
+                continue
+            }
+            let digits = line.prefix { $0.isNumber }
+            if !digits.isEmpty, digits.count <= 3 {
+                let rest = line.dropFirst(digits.count)
+                if rest.hasPrefix(". ") || rest.hasPrefix(") ") {
+                    blocks.append(.numbered(level, digits + ".", String(rest.dropFirst(2))))
+                    continue
+                }
+            }
+            blocks.append(.paragraph(line))
+        }
+        while blocks.last == .space { blocks.removeLast() }
+        while blocks.first == .space { blocks.removeFirst() }
+        return blocks
+    }
+
+    /// Alterna "- [ ]" e "- [x]" na linha indicada, sem tocar no resto do texto.
+    static func toggleTask(in text: String, line: Int) -> String {
+        var lines = text.components(separatedBy: "\n")
+        guard lines.indices.contains(line) else { return text }
+        let raw = lines[line]
+        for (from, to) in [("[ ]", "[x]"), ("[x]", "[ ]"), ("[X]", "[ ]")] {
+            if let range = raw.range(of: from) {
+                lines[line] = raw.replacingCharacters(in: range, with: to)
+                return lines.joined(separator: "\n")
+            }
+        }
+        return text
+    }
 }

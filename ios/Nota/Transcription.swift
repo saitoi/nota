@@ -146,7 +146,7 @@ private actor EmbeddedWhisper {
         }
         try recognize(samples.count)
         let text = WhisperBatch.clean(transcript).trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { throw Notice("Nenhuma fala reconhecida. Ouça o áudio e tente novamente.") }
+        guard !text.isEmpty else { throw Notice.noSpeech }
         return (text, clips.damaged)
     }
 }
@@ -188,14 +188,10 @@ enum LocalSpeech {
             let analyzer = SpeechAnalyzer(modules: [module])
             async let result = collect()
             do {
-                guard let last = try await analyzer.analyzeSequence(from: file) else {
-                    throw Notice("A gravação está vazia.")
-                }
+                guard let last = try await analyzer.analyzeSequence(from: file) else { throw Notice.noSpeech }
                 try await analyzer.finalizeAndFinish(through: last)
                 let text = try await result
-                guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-                    throw Notice("Nenhuma fala reconhecida. Ouça o áudio e tente novamente.")
-                }
+                guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw Notice.noSpeech }
                 return text
             } catch {
                 await analyzer.cancelAndFinishNow()

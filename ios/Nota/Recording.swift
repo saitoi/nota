@@ -15,7 +15,7 @@ enum Clips {
             guard let file = try? AVAudioFile(forReading: url) else { return false }
             return file.length > 0
         }
-        guard !valid.isEmpty else { throw Notice("Não foi encontrado um trecho de áudio legível.") }
+        guard !valid.isEmpty else { throw Notice.noSpeech }
         return (valid, valid.count != all.count)
     }
 

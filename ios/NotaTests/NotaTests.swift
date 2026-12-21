@@ -121,9 +121,10 @@ final class NotaTests: XCTestCase {
         XCTAssertNil(try next.prepare(id))
     }
 
-    func testVoiceNeedsConfirmationAndSerializesOnlyPublicFields() throws {
+    func testVoiceIsConfirmedByTranscriptionAndSerializesOnlyPublicFields() throws {
         let db = try Ledger(root: folder())
         let id = try db.create(voice: true).id
+        XCTAssertNil(try db.prepare(id), "uma gravação em andamento não sincroniza")
         try db.update(id) {
             $0.voice?.state = .processing
             $0.record("fala privada", startingAt: 0)
@@ -131,8 +132,7 @@ final class NotaTests: XCTestCase {
             $0.body = "versão editada"
             $0.changed()
         }
-        XCTAssertNil(try db.prepare(id))
-        try db.update(id) { $0.voice?.confirmed = true; $0.changed() }
+        XCTAssertEqual(db.notes[id]?.voice?.confirmed, true)
         let operation = try XCTUnwrap(db.prepare(id))
         let data = try JSONEncoder().encode(operation)
         let wire = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
@@ -149,7 +149,7 @@ final class NotaTests: XCTestCase {
         note.record("Original", startingAt: 0)
         XCTAssertEqual(note.body, "Texto posterior")
         XCTAssertEqual(note.voice?.original, "Original")
-        XCTAssertFalse(note.hasChanges)
+        XCTAssertEqual(note.pending?.body, "Texto posterior")
         note.record("Não substituir", startingAt: 1)
         XCTAssertEqual(note.voice?.original, "Original")
     }
@@ -428,5 +428,65 @@ final class NotaTests: XCTestCase {
         try first.update(shared) { try $0.acknowledge(operation, with: once, rejected: false) }
         try await Synchronizer.run(first) {}
         XCTAssertEqual(first.notes[shared]?.isSynced, true)
+    }
+
+    func testMarkdownBlocksRenderListsTasksAndHeadings() {
+        let text = "## Pauta\n- Comprar pão\n  - integral\n- [ ] Ligar para Ana\n- [x] Enviar relatório\n1. Primeiro\n\n\nTexto com **ênfase**."
+        XCTAssertEqual(MarkdownBlock.parse(text), [
+            .heading(2, "Pauta"), .bullet(0, "Comprar pão"), .bullet(1, "integral"),
+            .task(0, false, "Ligar para Ana", line: 3), .task(0, true, "Enviar relatório", line: 4),
+            .numbered(0, "1.", "Primeiro"), .space, .paragraph("Texto com **ênfase**.")])
+        let toggled = MarkdownBlock.toggleTask(in: text, line: 3)
+        XCTAssertTrue(toggled.contains("- [x] Ligar para Ana"))
+        XCTAssertEqual(MarkdownBlock.toggleTask(in: toggled, line: 3), text)
+        XCTAssertEqual(MarkdownBlock.parse(""), [])
+        XCTAssertEqual(MarkdownBlock.parse("#hashtag"), [.paragraph("#hashtag")])
+    }
+
+    func testSummaryIsAppliedOnlyToTheUnchangedNoteAndKeepsUserTitle() throws {
+        var note = Note()
+        note.body = "Fala sobre a pauta."
+        note.changed()
+        let proposal = NoteSummary(source: note.body, version: note.version, title: "Pauta", text: "- Decidir a pauta")
+        var titled = note
+        titled.title = "Meu título"
+        try titled.apply(summary: proposal)
+        XCTAssertEqual(titled.title, "Meu título")
+        try note.apply(summary: proposal)
+        XCTAssertEqual(note.title, "Pauta")
+        XCTAssertEqual(SummarizedBody(note.body)?.transcript, "Fala sobre a pauta.")
+        XCTAssertEqual(note.summarySource, "Fala sobre a pauta.")
+        var stale = note
+        stale.body += " mais"
+        stale.changed()
+        XCTAssertThrowsError(try stale.apply(summary: proposal))
+    }
+
+    func testSilentRecordingIsDiscardedButSyncedNotesAreNot() throws {
+        let root = try folder()
+        let db = try Ledger(root: root)
+        let id = try db.create(voice: true).id
+        try FileManager.default.createDirectory(at: db.audioDirectory(id), withIntermediateDirectories: true)
+        XCTAssertThrowsError(try Clips.readable(in: db.audioDirectory(id))) { error in
+            XCTAssertTrue((error as? Notice)?.noSpeech == true)
+        }
+        try db.discard(id)
+        XCTAssertNil(db.notes[id])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: db.audioDirectory(id).path))
+        XCTAssertNil(try Ledger(root: root).notes[id])
+        let text = try db.create().id
+        try db.update(text) { $0.body = "Texto"; $0.changed() }
+        XCTAssertThrowsError(try db.discard(text))
+    }
+
+    func testOldUnconfirmedTranscriptionsAreConfirmedOnOpen() throws {
+        let root = try folder()
+        let db = try Ledger(root: root)
+        let id = try db.create(voice: true).id
+        try db.update(id) { $0.voice?.state = .ready; $0.voice?.original = "fala"; $0.body = "fala" }
+        let reopened = try Ledger(root: root)
+        try reopened.recover()
+        XCTAssertEqual(reopened.notes[id]?.voice?.confirmed, true)
+        XCTAssertNotNil(try reopened.prepare(id))
     }
 }

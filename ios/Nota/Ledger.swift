@@ -121,6 +121,11 @@ final class Ledger {
     func recover() throws -> [String] {
         var retry = [String]()
         for id in Array(notes.keys).sorted() {
+            // Notas transcritas por versões antigas, que exigiam confirmação manual.
+            if let voice = notes[id]?.voice, voice.state == .ready, !voice.confirmed {
+                try update(id) { $0.voice?.confirmed = true; $0.changed() }
+                continue
+            }
             guard let voice = notes[id]?.voice, voice.state == .recording || voice.state == .processing else { continue }
             if voice.state == .processing, voice.original == nil, (voice.attempts ?? 0) < 2, notes[id]?.deleted == false {
                 retry.append(id)
@@ -144,6 +149,22 @@ final class Ledger {
     private func archive(_ note: Note) throws {
         try db.run("INSERT INTO history(id, data) VALUES (?, ?)",
                    key: note.id, data: JSONEncoder().encode(Snapshot(note)))
+    }
+
+    /// Remove de vez uma nota que nunca saiu do aparelho, junto com seu áudio e histórico.
+    func discard(_ id: String) throws {
+        guard let note = notes[id], note.rev == 0, note.sending == nil, note.pending == nil else {
+            throw Notice("Esta nota já foi sincronizada. Use Excluir.")
+        }
+        try db.transaction {
+            try db.run("DELETE FROM notes WHERE id=?", key: id)
+            try db.run("DELETE FROM history WHERE id=?", key: id)
+        }
+        notes[id] = nil
+        let directory = audioDirectory(id)
+        if FileManager.default.fileExists(atPath: directory.path) {
+            try? FileManager.default.removeItem(at: directory)
+        }
     }
 
     func history(_ id: String) throws -> [Snapshot] {

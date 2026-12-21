@@ -27,7 +27,7 @@ private enum Panel: Int, Identifiable {
 }
 
 private enum Confirm: Int, Identifiable {
-    case audio, trash, voice
+    case audio, trash
     var id: Int { rawValue }
 }
 
@@ -41,6 +41,7 @@ struct Editor: View {
     @State private var export = false
     @State private var firstEdit = true
     @State private var showTranscript = false
+    @State private var editing = false
     @FocusState private var focus: Bool
 
     private func value(_ field: WritableKeyPath<Note, String>) -> Binding<String> {
@@ -63,14 +64,8 @@ struct Editor: View {
         })
     }
 
-    private func bodyEditor(_ text: Binding<String>, label: String, deleted: Bool) -> some View {
-        TextEditor(text: text)
-            .accessibilityLabel(label)
-            .focused($focus)
-            .disabled(deleted)
-            .scrollDisabled(true)
-            .frame(minHeight: 260)
-            .padding(.horizontal, -4)
+    private func text(_ note: Note) -> Binding<String> {
+        SummarizedBody(note.body) != nil ? part(transcript: showTranscript) : value(\.body)
     }
 
     var body: some View {
@@ -114,129 +109,180 @@ struct Editor: View {
         }
         .navigationBarTitleDisplayMode(.inline)
         .onAppear {
-            if let note = book.notes[id], note.isEmpty, !note.deleted, note.voice == nil { focus = true }
+            if let note = book.notes[id], note.isEmpty, !note.deleted, note.voice == nil { editing = true }
+        }
+        .onChange(of: focus) { _, focused in
+            if !focused { withAnimation(.snappy) { editing = false } }
         }
         .onDisappear { player.stop() }
     }
 
     private func contents(_ note: Note) -> some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 12) {
-                Text(note.isSynced ? "Sincronizado" : "Salvo no aparelho")
-                    .font(.caption).foregroundStyle(.secondary)
-                if note.hasChanges, let issue = book.syncIssue {
-                    Text(issue).font(.footnote).foregroundStyle(.secondary)
+        let summarized = SummarizedBody(note.body) != nil
+        let processing = note.voice?.state == .processing
+        return ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                notices(note)
+                TextField("Título", text: value(\.title), axis: .vertical)
+                    .font(.title2.weight(.bold))
+                    .disabled(note.deleted)
+                if summarized {
+                    Text(showTranscript ? "Transcrição" : "Resumo")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .textCase(.uppercase)
+                        .contentTransition(.opacity)
                 }
-                if note.conflict != nil {
-                    Button("Comparar conflito", systemImage: "arrow.triangle.branch") { panel = .conflict }
-                        .buttonStyle(.bordered)
-                } else if note.deleted {
-                    Button("Restaurar nota", systemImage: "arrow.uturn.backward") {
-                        book.edit(id) { $0.deleted = false }
-                    }.buttonStyle(.bordered)
-                }
-                if let voice = note.voice {
-                    voiceActions(note, voice)
-                }
-                if note.review != nil && !note.deleted {
-                    Button("Comparar revisão", systemImage: "text.badge.checkmark") { panel = .suggestion }
-                        .buttonStyle(.bordered)
-                } else if book.reviewing.contains(id) {
-                    ProgressView("Revisando no aparelho")
-                } else if let issue = book.reviewIssues[id] {
-                    Text(issue).font(.footnote).foregroundStyle(.secondary)
-                }
-                TextField("Título opcional", text: value(\.title))
-                    .font(.title2.weight(.semibold)).disabled(note.deleted)
-                if let summary = note.summary {
-                    Text("Resumo sugerido").font(.headline)
-                    Text(summary.title).font(.subheadline.weight(.semibold))
-                    Text(summary.text).textSelection(.enabled)
-                    Text("Confira o resumo antes de aceitar. A transcrição integral será mantida abaixo dele.")
-                        .font(.caption).foregroundStyle(.secondary)
-                    if summary.version != note.version {
-                        Text("A nota mudou desde a geração deste resumo.").font(.caption)
-                    }
-                    HStack {
-                        Button("Aceitar resumo") { book.acceptSummary(id) }
-                            .disabled(note.deleted || summary.version != note.version)
-                        Button("Descartar") {
-                            book.perform { db in try db.update(id) { $0.summary = nil } }
+                Group {
+                    if editing && !note.deleted {
+                        TextEditor(text: text(note))
+                            .accessibilityLabel(summarized ? (showTranscript ? "Transcrição" : "Resumo") : "Texto da nota")
+                            .focused($focus)
+                            .scrollDisabled(true)
+                            .scrollContentBackground(.hidden)
+                            .frame(minHeight: 240)
+                            .padding(.horizontal, -5)
+                            .padding(.top, -8)
+                            .onAppear { focus = true }
+                    } else if processing && note.body.isEmpty {
+                        HStack(spacing: 10) {
+                            ProgressView()
+                            Text("Transcrevendo no aparelho…").foregroundStyle(.secondary)
                         }
-                    }.buttonStyle(.bordered)
-                    Divider()
-                }
-                if book.summarizing.contains(id) { ProgressView("Resumindo no aparelho") }
-                if let issue = book.summaryIssues[id] {
-                    Text(issue).font(.footnote).foregroundStyle(.secondary)
-                }
-                if SummarizedBody(note.body) != nil {
-                    Picker("Conteúdo", selection: $showTranscript) {
-                        Text("Resumo").tag(false)
-                        Text("Transcrição").tag(true)
+                    } else {
+                        MarkdownView(text: text(note).wrappedValue) { line in
+                            guard !note.deleted else { return }
+                            let binding = text(note)
+                            binding.wrappedValue = MarkdownBlock.toggleTask(in: binding.wrappedValue, line: line)
+                        }
+                        .frame(maxWidth: .infinity, minHeight: 240, alignment: .topLeading)
+                        .contentShape(Rectangle())
+                        .onTapGesture {
+                            guard !note.deleted else { return }
+                            withAnimation(.snappy) { editing = true }
+                        }
+                        .accessibilityAction(named: "Editar") { editing = true }
                     }
-                    .pickerStyle(.segmented)
-                    bodyEditor(part(transcript: showTranscript),
-                               label: showTranscript ? "Transcrição" : "Resumo", deleted: note.deleted)
-                        .id(showTranscript)
-                } else {
-                    bodyEditor(value(\.body), label: "Texto da nota", deleted: note.deleted)
                 }
+                .id(showTranscript)
+                .transition(.opacity)
             }
             .padding(.horizontal, 20)
-            .padding(.vertical, 12)
+            .padding(.top, 4)
+            .padding(.bottom, 90)
         }
         .scrollDismissesKeyboard(.interactively)
-        .safeAreaInset(edge: .bottom) {
-            if note.unconfirmed && !note.deleted && note.conflict == nil {
-                Button("Confirmar texto") { confirm = .voice }
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.large)
-                    .disabled(note.isEmpty || note.voice?.state == .processing)
-                    .padding(.vertical, 8)
+        .overlay(alignment: .bottomTrailing) {
+            if summarized && !focus {
+                Button {
+                    withAnimation(.snappy) { showTranscript.toggle() }
+                } label: {
+                    Label(showTranscript ? "Resumo" : "Transcrição",
+                          systemImage: showTranscript ? "text.alignleft" : "waveform")
+                        .font(.subheadline.weight(.semibold))
+                        .contentTransition(.symbolEffect(.replace))
+                        .padding(.horizontal, 6)
+                        .frame(height: 44)
+                }
+                .buttonStyle(.glass)
+                .padding(.horizontal, 20)
+                .padding(.bottom, 12)
+                .transition(.scale(scale: 0.8).combined(with: .opacity))
+                .accessibilityHint(showTranscript ? "Mostra o resumo." : "Mostra a transcrição completa.")
             }
         }
+        .animation(.snappy, value: focus)
     }
 
+    /// Só o que pede atenção aparece acima do texto.
     @ViewBuilder
-    private func voiceActions(_ note: Note, _ voice: Voice) -> some View {
-        if voice.state == .processing { ProgressView("Transcrevendo em pt-BR") }
-        if let issue = voice.issue { Text(issue).font(.footnote).foregroundStyle(.secondary) }
-        if voice.state != .removed, let directory = book.ledger?.audioDirectory(id) {
-            HStack {
-                Button(player.playing ? "Parar" : "Ouvir", systemImage: player.playing ? "stop.fill" : "play.fill") {
-                    if player.playing { player.stop() }
-                    else { player.play(directory) }
-                }
-                if voice.original == nil && voice.state != .processing && !note.deleted {
-                    Button("Transcrever de novo", systemImage: "arrow.clockwise") {
-                        player.stop()
-                        book.transcribe(id)
+    private func notices(_ note: Note) -> some View {
+        if note.hasChanges, let issue = book.syncIssue {
+            Label(issue, systemImage: "exclamationmark.icloud").font(.footnote).foregroundStyle(.secondary)
+        }
+        if note.conflict != nil {
+            Button("Comparar conflito", systemImage: "arrow.triangle.branch") { panel = .conflict }
+                .buttonStyle(.bordered)
+        } else if note.deleted {
+            Button("Restaurar nota", systemImage: "arrow.uturn.backward") {
+                book.edit(id) { $0.deleted = false }
+            }.buttonStyle(.bordered)
+        }
+        if let voice = note.voice {
+            if let issue = voice.issue { Text(issue).font(.footnote).foregroundStyle(.secondary) }
+            if voice.original == nil, voice.state == .failed || voice.state == .interrupted, !note.deleted {
+                Button("Transcrever de novo", systemImage: "arrow.clockwise") {
+                    player.stop()
+                    book.transcribe(id)
+                }.buttonStyle(.bordered)
+            }
+        }
+        if player.playing {
+            Button { player.stop() } label: {
+                Label("Ouvindo a gravação", systemImage: "stop.circle.fill")
+            }
+            .font(.subheadline)
+        }
+        if let issue = player.issue { Text(issue).font(.footnote).foregroundStyle(.secondary) }
+        if note.review != nil && !note.deleted {
+            Button("Comparar revisão", systemImage: "text.badge.checkmark") { panel = .suggestion }
+                .buttonStyle(.bordered)
+        } else if book.reviewing.contains(id) {
+            ProgressView("Revisando no aparelho").font(.footnote)
+        } else if let issue = book.reviewIssues[id] {
+            Text(issue).font(.footnote).foregroundStyle(.secondary)
+        }
+        if book.summarizing.contains(id) {
+            HStack(spacing: 8) {
+                ProgressView()
+                Text("Resumindo no aparelho…").font(.footnote).foregroundStyle(.secondary)
+            }
+        }
+        if let issue = book.summaryIssues[id] {
+            Text(issue).font(.footnote).foregroundStyle(.secondary)
+        }
+        if let summary = note.summary {
+            // Só aparece quando a nota mudou enquanto o resumo era gerado.
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Resumo sugerido").font(.headline)
+                Text(summary.title).font(.subheadline.weight(.semibold))
+                MarkdownView(text: summary.text)
+                HStack {
+                    Button("Aplicar") { book.acceptSummary(id) }
+                        .disabled(note.deleted || summary.version != note.version)
+                    Button("Descartar", role: .destructive) {
+                        book.perform { db in try db.update(id) { $0.summary = nil } }
                     }
+                }.buttonStyle(.bordered)
+                if summary.version != note.version {
+                    Text("A nota mudou desde a geração. Gere de novo pelo menu.").font(.caption).foregroundStyle(.secondary)
                 }
             }
-            .buttonStyle(.bordered)
-            if let issue = player.issue { Text(issue).font(.footnote).foregroundStyle(.secondary) }
-        }
-        if voice.original != nil {
-            Button("Ver original", systemImage: "waveform") { panel = .original }.frame(minHeight: 44)
+            .padding(12)
+            .background(.quaternary.opacity(0.5), in: .rect(cornerRadius: 14))
         }
     }
 
     private func menu(_ note: Note) -> some View {
         Menu {
             Button("Gerar título e resumo", systemImage: "text.alignleft") { book.summarize(id) }
-                .disabled(note.deleted || note.body.isEmpty || book.summarizing.contains(id))
+                .disabled(note.deleted || note.summarySource.isEmpty || book.summarizing.contains(id))
             if !note.deleted && note.review == nil {
                 Button("Revisar no aparelho", systemImage: "text.badge.checkmark") { book.review(id) }
                     .disabled(book.reviewing.contains(id) || note.body.isEmpty)
+            }
+            if let voice = note.voice, voice.state != .removed, voice.state != .recording,
+               let directory = book.ledger?.audioDirectory(id) {
+                Button(player.playing ? "Parar áudio" : "Ouvir gravação",
+                       systemImage: player.playing ? "stop.fill" : "play.fill") {
+                    if player.playing { player.stop() } else { player.play(directory) }
+                }
             }
             if note.voice?.original != nil {
                 Button("Recuperar original", systemImage: "arrow.uturn.backward") { panel = .original }
             }
             Button("Versões anteriores", systemImage: "clock.arrow.circlepath") { panel = .history }
             Button("Exportar Markdown", systemImage: "square.and.arrow.up") { export = true }
-                .disabled(note.unconfirmed)
             if let voice = note.voice, voice.state != .removed && voice.state != .processing {
                 Button("Apagar áudio", systemImage: "waveform.slash", role: .destructive) { confirm = .audio }
             }
@@ -264,12 +310,72 @@ struct Editor: View {
                          primaryButton: .destructive(Text("Excluir")) {
                 if book.edit(id, { $0.deleted = true }) { dismiss() }
             }, secondaryButton: .cancel())
-        case .voice:
-            return Alert(title: Text("Confirmar este texto?"),
-                         message: Text("O título, o texto atual e as próximas edições entrarão na sincronização quando ativada. Áudio, original separado e sugestões ficam no iPhone."),
-                         primaryButton: .default(Text("Confirmar")) {
-                book.edit(id) { $0.voice?.confirmed = true }
-            }, secondaryButton: .cancel())
+        }
+    }
+}
+
+/// Markdown simples e nativo: títulos, listas, tarefas marcáveis, numeração e ênfase em linha.
+struct MarkdownView: View {
+    let text: String
+    var onToggle: ((Int) -> Void)?
+
+    var body: some View {
+        let blocks = MarkdownBlock.parse(text)
+        VStack(alignment: .leading, spacing: 6) {
+            if blocks.isEmpty {
+                Text("Toque para escrever").foregroundStyle(.tertiary)
+            }
+            ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in
+                row(block)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .textSelection(.enabled)
+    }
+
+    private func inline(_ value: String) -> Text {
+        let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
+        if let attributed = try? AttributedString(markdown: value, options: options) { return Text(attributed) }
+        return Text(verbatim: value)
+    }
+
+    @ViewBuilder
+    private func row(_ block: MarkdownBlock) -> some View {
+        switch block {
+        case .heading(let level, let value):
+            inline(value)
+                .font(level <= 1 ? .title3.weight(.bold) : .headline)
+                .padding(.top, 6)
+        case .bullet(let level, let value):
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(level == 0 ? "•" : "◦").foregroundStyle(.secondary)
+                inline(value)
+            }
+            .padding(.leading, CGFloat(level) * 18)
+        case .numbered(let level, let marker, let value):
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Text(marker).monospacedDigit().foregroundStyle(.secondary)
+                inline(value)
+            }
+            .padding(.leading, CGFloat(level) * 18)
+        case .task(let level, let done, let value, let line):
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Button { onToggle?(line) } label: {
+                    Image(systemName: done ? "checkmark.circle.fill" : "circle")
+                        .foregroundStyle(done ? Color.accentColor : Color.secondary)
+                        .contentTransition(.symbolEffect(.replace))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(done ? "Concluída" : "Pendente")
+                inline(value)
+                    .strikethrough(done)
+                    .foregroundStyle(done ? .secondary : .primary)
+            }
+            .padding(.leading, CGFloat(level) * 18)
+        case .paragraph(let value):
+            inline(value)
+        case .space:
+            Color.clear.frame(height: 4)
         }
     }
 }

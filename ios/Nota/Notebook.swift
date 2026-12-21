@@ -17,6 +17,9 @@ final class Notebook: ObservableObject {
     @Published private(set) var syncing = false
     @Published private(set) var syncIssue: String?
     @Published var alert: String?
+    /// Aviso breve, sem botão, que some sozinho.
+    @Published private(set) var toast: String?
+    private var toastTask: Task<Void, Never>?
     @Published var permissionDenied = false
 
     private let network = NWPathMonitor()
@@ -61,7 +64,7 @@ final class Notebook: ObservableObject {
                     try database.update(identifier) {
                         $0.title = title
                         $0.body = title == "Reunião fictícia"
-                            ? SummarizedBody(summary: "Resumo fictício: decidir a pauta até sexta.",
+                            ? SummarizedBody(summary: "- Decidir a pauta até sexta\n- Confirmar a sala com a **Ana**\n- [ ] Enviar o convite\n- [x] Reservar o horário",
                                              transcript: "Transcrição fictícia completa da reunião, com detalhes da pauta.").markdown
                             : "Conteúdo fictício para conferir a lista de notas."
                         $0.changed()
@@ -91,6 +94,22 @@ final class Notebook: ObservableObject {
             alert = (error as? Notice)?.message ?? Notice.storage.message
             return false
         }
+    }
+
+    func show(_ message: String) {
+        toastTask?.cancel()
+        toast = message
+        toastTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(2.5))
+            guard !Task.isCancelled else { return }
+            self?.toast = nil
+        }
+    }
+
+    /// Move para Excluídas (recuperável). Usado pelo gesto de deslizar na lista.
+    func trash(_ id: String) {
+        guard recordingID != id, notes[id]?.deleted == false else { return }
+        edit(id) { $0.deleted = true }
     }
 
     func newText() -> String? {
@@ -277,10 +296,11 @@ final class Notebook: ObservableObject {
                     $0.changed()
                 }
             }
+            show("Gravação movida para Excluídas.")
         } else {
             // Uma interrupção (ligação, fone desconectado) encerra a captura, mas o que foi
             // gravado até ali continua válido: transcreve em vez de exigir um toque extra.
-            if let interruption { alert = interruption + " A parte gravada será transcrita." }
+            if let interruption { show(interruption + " Transcrevendo o que foi gravado.") }
             transcribe(id)
         }
     }
@@ -315,6 +335,11 @@ final class Notebook: ObservableObject {
                     review(id)
                 }
             } catch {
+                if (error as? Notice)?.noSpeech == true, let note = notes[id], note.isEmpty {
+                    // Nada foi dito: a nota vazia e o áudio somem, sem pedir confirmação.
+                    if perform({ try $0.discard(id) }) { show(Notice.noSpeech.message) }
+                    return
+                }
                 let message = (error as? Notice)?.message ?? "Não foi possível transcrever localmente. Confira o áudio, os recursos de idioma e o espaço livre."
                 perform { db in
                     try db.update(id) {
@@ -350,7 +375,7 @@ final class Notebook: ObservableObject {
     }
 
     func summarize(_ id: String) {
-        guard let note = notes[id], !note.deleted, !note.body.isEmpty,
+        guard let note = notes[id], !note.deleted, !note.summarySource.isEmpty,
               !summarizing.contains(id) else { return }
         summarizing.insert(id)
         summaryIssues[id] = nil
@@ -363,8 +388,12 @@ final class Notebook: ObservableObject {
             do {
                 let summary = try await Summarizer.suggest(note)
                 perform { db in
-                    try db.update(id) { current in current.summary = summary }
+                    try db.update(id, archiveOld: true) { current in
+                        // Aplica direto se a nota não mudou; senão guarda como sugestão para conferir.
+                        if (try? current.apply(summary: summary)) == nil { current.summary = summary }
+                    }
                 }
+                if notes[id]?.summary == nil { scheduleSync() }
             } catch {
                 summaryIssues[id] = (error as? Notice)?.message ?? "O resumo local não terminou. A transcrição está preservada."
             }
