@@ -966,7 +966,7 @@ final class TranscriptionComparisonTests: XCTestCase {
         }
         for (key, sum) in totals.sorted(by: { $0.key < $1.key }) {
             print(String(format: "NOTA-ASR TOTAL %@ wer=%.2f%% (%d/%d) tempo=%.2fs", key,
-                         100 * Double(sum.errors) / Double(sum.words), sum.errors, sum.words, sum.seconds))
+                         100 * Double(sum.errors) / Double(max(1, sum.words)), sum.errors, sum.words, sum.seconds))
         }
         print(String(format: "NOTA-ASR audio=%.1fs (limpo + ruído)", audioSeconds))
 
@@ -1054,6 +1054,12 @@ final class ModelLabTests: XCTestCase {
         try load("asr-real", { $0.hasPrefix("coraa") ? "real-espontanea" : "real-audiolivro" }, noise: false)
         try load("asr", { $0.hasSuffix("-robotica") ? nil : "sintetica-limpa" }, noise: false)
         try load("asr", { $0.hasSuffix("-robotica") ? nil : "sintetica-ruido" }, noise: true)
+        // Gravações do titular: ficam fora do git (tools/preparar-minhas-falas.sh).
+        try load("minhas-falas", { _ in "minhas-falas" }, noise: false)
+        // TEST_RUNNER_NOTA_LAB_SETS=minhas-falas,real-espontanea limita os conjuntos.
+        if let sets = ProcessInfo.processInfo.environment["NOTA_LAB_SETS"]?.split(separator: ",").map(String.init) {
+            result.removeAll { !sets.contains($0.set) }
+        }
         return result
     }
 
@@ -1094,7 +1100,7 @@ final class ModelLabTests: XCTestCase {
             }
             for (set, sum) in sums.sorted(by: { $0.key < $1.key }) {
                 print(String(format: "NOTA-LAB TOTAL %@ %@ wer=%.2f%% (%d/%d) tempo=%.1fs audio=%.0fs", model.rawValue, set,
-                             100 * Double(sum.errors) / Double(sum.words), sum.errors, sum.words, sum.time, sum.audio))
+                             100 * Double(sum.errors) / Double(max(1, sum.words)), sum.errors, sum.words, sum.time, sum.audio))
             }
         }
         #endif
