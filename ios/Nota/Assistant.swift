@@ -21,11 +21,19 @@ final class Assistant: ObservableObject {
     @Published private(set) var listening = false
     @Published private(set) var transcribing = false
     @Published private(set) var listeningSince = Date()
+    @Published private(set) var speaking = false
+    /// Volume do microfone de 0 a 1, para a onda na tela.
+    @Published private(set) var level: Float = 0
+    /// O painel está aberto: depois de cada resposta falada, volta a ouvir.
+    var conversing = false
     private var recorder: Recorder?
     private var voiceFolder: URL?
-    /// A resposta é lida em voz alta quando o pedido veio por voz.
+    private var quietest: Float = 0
+    private var loudest: Float = -120
+    private var quietSince: Date?
     private let speaker = AVSpeechSynthesizer()
-    private var replyAloud = false
+    private let speech = SpeechEnd()
+    private var resumeAfterSpeech = false
     weak var book: Notebook?
     private var session: LanguageModelSession?
     private var refs = [String: String]()
@@ -81,16 +89,20 @@ final class Assistant: ObservableObject {
             FindNotes(assistant: self), ListNotes(assistant: self), ReadNote(assistant: self),
             CompleteNotes(assistant: self), CategorizeNotes(assistant: self), CreateCategory(assistant: self),
             CheckItem(assistant: self), CreateNote(assistant: self),
+            DeleteNotes(assistant: self), DeleteCategories(assistant: self),
         ]
         let session = LanguageModelSession(tools: tools, instructions: """
             Você é o assistente do app Nota e organiza as notas do usuário. Hoje é \(today). \
-            Responda em português do Brasil, em no máximo três frases. Use sempre as ferramentas: \
-            nunca invente notas, referências ou resultados. As notas são citadas por referências como n1 e n2, \
-            que só existem depois de buscarNotas ou listarNotas. Para agir sobre uma nota pelo assunto, \
-            busque primeiro e use a referência encontrada. Se a busca trouxer várias notas plausíveis e o \
-            pedido for de uma só, pergunte qual. Ao citar notas para o usuário, use o título, não a referência. \
-            Depois de agir, diga em uma frase o que mudou. Categorias existentes: \(categories). \
-            A categoria Tarefas tem itens marcáveis e pode ser concluída.
+            Faça o que for pedido na hora, usando as ferramentas, sem pedir confirmação e sem perguntar \
+            se deve fazer. Nunca invente notas, referências ou resultados. As notas são citadas por \
+            referências como n1 e n2, que só existem depois de buscarNotas ou listarNotas: para agir sobre \
+            notas pelo assunto, busque e aja em seguida com as referências encontradas. Se o pedido estiver \
+            no plural ou disser todas, aja em todas as que correspondem; se for no singular, use a mais \
+            relevante. Só pergunte algo quando a busca não encontrar nada. Apagar notas as move para \
+            Excluídas, onde podem ser recuperadas. Categorias existentes: \(categories). A categoria \
+            Tarefas tem itens marcáveis e pode ser concluída. A resposta será lida em voz alta: responda em \
+            português do Brasil, em uma ou duas frases curtas, sem listas nem markdown, dizendo o que mudou \
+            e citando as notas pelo título, nunca pela referência.
             """)
         session.prewarm()
         return session
@@ -102,26 +114,56 @@ final class Assistant: ObservableObject {
 
     // MARK: Voz
 
+    /// Começa a ouvir. Para sozinho quando você fica em silêncio depois de falar.
     func listen() async {
         guard !listening, !transcribing, !busy, let book, book.recordingID == nil else { return }
-        speaker.stopSpeaking(at: .immediate)
+        silence()
         book.player.stop()
         guard await AVAudioApplication.requestRecordPermission() else {
             messages.append(Message(kind: .problem, text: "Permita o microfone em Ajustes › Nota para falar com o assistente."))
             return
         }
+        guard conversing, !listening else { return }
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("assistente-\(newID())", isDirectory: true)
         let input = Recorder()
+        input.onLevel = { [weak self] decibels in
+            Task { @MainActor in self?.hear(decibels) }
+        }
         do {
             try input.start(in: folder) { }
             recorder = input
             voiceFolder = folder
             listeningSince = Date()
+            quietest = 0
+            loudest = -120
+            quietSince = nil
             listening = true
         } catch {
             try? FileManager.default.removeItem(at: folder)
             messages.append(Message(kind: .problem, text: (error as? Notice)?.message ?? "Não foi possível usar o microfone."))
         }
+    }
+
+    /// Fim da fala: depois de ouvir voz, 1,3 s abaixo do meio do caminho entre o silêncio e a voz.
+    private func hear(_ decibels: Float) {
+        guard listening else { return }
+        level = max(0, min(1, (decibels + 60) / 45))
+        let elapsed = Date().timeIntervalSince(listeningSince)
+        guard elapsed > 0.3 else { return }
+        quietest = min(quietest, decibels)
+        loudest = max(loudest, decibels)
+        let spoke = loudest - quietest > 15
+        if spoke, decibels < quietest + (loudest - quietest) * 0.4 {
+            if let since = quietSince {
+                if Date().timeIntervalSince(since) > 1.3 { finishListening(send: true) }
+            } else {
+                quietSince = Date()
+            }
+        } else {
+            quietSince = nil
+        }
+        if !spoke, elapsed > 8 { finishListening(send: false) }
+        if elapsed > 60 { finishListening(send: true) }
     }
 
     /// Para de ouvir; com send, transcreve no aparelho e envia o pedido.
@@ -131,6 +173,7 @@ final class Assistant: ObservableObject {
         self.recorder = nil
         voiceFolder = nil
         listening = false
+        level = 0
         guard send else {
             try? FileManager.default.removeItem(at: folder)
             return
@@ -144,10 +187,9 @@ final class Assistant: ObservableObject {
             do {
                 let text = try await LocalSpeech.transcribe(folder).text.trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !text.isEmpty else {
-                    messages.append(Message(kind: .problem, text: "Não ouvi nada. Tente de novo."))
+                    messages.append(Message(kind: .problem, text: "Não ouvi nada. Toque para falar de novo."))
                     return
                 }
-                replyAloud = true
                 self.send(text)
             } catch {
                 messages.append(Message(kind: .problem, text: (error as? Notice)?.message ?? "Não consegui transcrever o pedido."))
@@ -155,16 +197,51 @@ final class Assistant: ObservableObject {
         }
     }
 
-    private func speak(_ text: String) {
-        guard replyAloud else { return }
-        replyAloud = false
-        try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio, options: .duckOthers)
+    /// Lê a resposta em voz alta; com resume, volta a ouvir quando terminar.
+    private func speak(_ text: String, resume: Bool) {
+        guard conversing else { return }
+        let session = AVAudioSession.sharedInstance()
+        try? session.setCategory(.playback, mode: .spokenAudio, options: .duckOthers)
+        try? session.setActive(true)
+        speech.finished = { [weak self] completed in
+            Task { @MainActor in
+                guard let self else { return }
+                self.speaking = false
+                try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+                if completed, self.resumeAfterSpeech, self.conversing { await self.listen() }
+            }
+        }
+        speaker.delegate = speech
+        resumeAfterSpeech = resume
         let utterance = AVSpeechUtterance(string: text)
         utterance.voice = AVSpeechSynthesisVoice(language: "pt-BR")
+        speaking = true
         speaker.speak(utterance)
     }
 
-    func silence() { speaker.stopSpeaking(at: .immediate) }
+    func silence() {
+        resumeAfterSpeech = false
+        if speaker.isSpeaking { speaker.stopSpeaking(at: .immediate) }
+        speaking = false
+    }
+
+    /// Um toque no painel: para de ouvir e envia, interrompe a fala, ou começa a ouvir.
+    func tap() {
+        if listening { finishListening(send: true) }
+        else if speaking { silence(); Task { await listen() } }
+        else if !busy && !transcribing { Task { await listen() } }
+    }
+
+    func open() {
+        conversing = true
+        prepare()
+        if Assistant.unavailable == nil { Task { await listen() } }
+    }
+
+    func close() {
+        conversing = false
+        reset()
+    }
 
     func reset() {
         finishListening(send: false)
@@ -182,10 +259,7 @@ final class Assistant: ObservableObject {
         messages.append(Message(kind: .user, text: prompt))
         busy = true
         Task {
-            defer {
-                busy = false
-                replyAloud = false
-            }
+            defer { busy = false }
             if let reason = Assistant.unavailable {
                 messages.append(Message(kind: .problem, text: reason))
                 return
@@ -195,14 +269,14 @@ final class Assistant: ObservableObject {
                 self.session = session
                 let reply = try await session.respond(to: prompt)
                 messages.append(Message(kind: .reply, text: reply.content))
-                speak(reply.content)
+                speak(reply.content, resume: true)
             } catch LanguageModelSession.GenerationError.exceededContextWindowSize {
                 // A memória do modelo no aparelho é curta: recomeça mantendo as referências já dadas.
                 self.session = makeSession()
                 do {
                     let reply = try await self.session!.respond(to: prompt)
                     messages.append(Message(kind: .reply, text: reply.content))
-                    speak(reply.content)
+                    speak(reply.content, resume: true)
                 } catch {
                     messages.append(Message(kind: .problem, text: "Não consegui concluir. Tente um pedido mais curto."))
                 }
@@ -385,6 +459,67 @@ struct CategorizeNotes: Tool {
     }
 }
 
+struct DeleteNotes: Tool {
+    let assistant: Assistant
+    let name = "apagarNotas"
+    let description = "Apaga notas, movendo-as para Excluídas (recuperáveis)."
+
+    @Generable
+    struct Arguments {
+        @Guide(description: "Referências das notas, como n1")
+        var notas: [String]
+    }
+
+    func call(arguments: Arguments) async throws -> String {
+        await MainActor.run {
+            guard let book = assistant.book else { return "Notas indisponíveis." }
+            var gone = [String]()
+            for ref in arguments.notas {
+                guard let note = assistant.note(ref) else { return notFound }
+                book.trash(note.id)
+                assistant.log("Excluída: " + note.heading)
+                gone.append(note.heading)
+            }
+            return "Movidas para Excluídas: " + gone.joined(separator: ", ")
+        }
+    }
+}
+
+struct DeleteCategories: Tool {
+    let assistant: Assistant
+    let name = "apagarCategorias"
+    let description = "Apaga categorias. As notas continuam, só ficam sem categoria. Tarefas e Registros não podem ser apagadas."
+
+    @Generable
+    struct Arguments {
+        @Guide(description: "Nomes das categorias")
+        var nomes: [String]
+    }
+
+    func call(arguments: Arguments) async throws -> String {
+        await MainActor.run {
+            guard let book = assistant.book else { return "Notas indisponíveis." }
+            var found = [NoteCategory]()
+            var problems = [String]()
+            for name in arguments.nomes {
+                guard let category = NoteCategory(name), let existing = book.categories.first(where: { $0 == category }) else {
+                    problems.append("\(name) não existe"); continue
+                }
+                if NoteCategory.builtIn.contains(existing) { problems.append("\(existing.label) é fixa"); continue }
+                found.append(existing)
+            }
+            let moved = book.deleteCategories(found)
+            for category in found { assistant.log("Categoria apagada: " + category.label) }
+            var parts = [String]()
+            if !found.isEmpty {
+                parts.append("Apagadas: " + found.map(\.label).joined(separator: ", ") + " (\(moved) notas ficaram sem categoria)")
+            }
+            parts += problems
+            return parts.joined(separator: ". ")
+        }
+    }
+}
+
 struct CreateCategory: Tool {
     let assistant: Assistant
     let name = "criarCategoria"
@@ -479,8 +614,6 @@ struct AssistantPanel: View {
     @ObservedObject var assistant: Assistant
     let open: (String) -> Void
     let close: () -> Void
-    @State private var draft = ""
-    @FocusState private var focused: Bool
 
     /// Só as mensagens recentes flutuam; as antigas saem por cima.
     private var recent: ArraySlice<Assistant.Message> { assistant.messages.suffix(4) }
@@ -502,14 +635,8 @@ struct AssistantPanel: View {
                 .ignoresSafeArea(edges: .bottom)
                 .allowsHitTesting(false)
         }
-        .onAppear {
-            assistant.prepare()
-            focused = Assistant.unavailable == nil
-        }
-        .onDisappear {
-            assistant.finishListening(send: false)
-            assistant.silence()
-        }
+        .onAppear { assistant.open() }
+        .onDisappear { assistant.close() }
     }
 
     private var bubbles: some View {
@@ -575,69 +702,70 @@ struct AssistantPanel: View {
         }
     }
 
-    private var typing: Bool { !draft.trimmingCharacters(in: .whitespaces).isEmpty }
+    private var status: String {
+        if assistant.listening { return "Ouvindo…" }
+        if assistant.transcribing { return "Entendendo…" }
+        if assistant.busy { return "Fazendo…" }
+        if assistant.speaking { return "Toque para interromper" }
+        return "Toque para falar"
+    }
 
     private var composer: some View {
-        HStack(alignment: .bottom, spacing: 10) {
-            Button {
-                if assistant.listening { assistant.finishListening(send: false) }
-                else { focused = false; close() }
-            } label: {
+        HStack(spacing: 10) {
+            Button(action: close) {
                 Image(systemName: "xmark").font(.title3.weight(.semibold)).frame(width: 50, height: 50)
             }
             .buttonStyle(.glass)
             .buttonBorderShape(.circle)
             .foregroundStyle(.primary)
-            .accessibilityLabel(assistant.listening ? "Cancelar gravação" : "Fechar assistente")
-            Group {
-                if assistant.listening {
-                    HStack(spacing: 8) {
-                        Image(systemName: "waveform").symbolEffect(.variableColor.iterative)
-                        Text("Ouvindo…")
-                        Spacer(minLength: 0)
-                        Text(assistant.listeningSince, style: .timer).monospacedDigit()
-                    }
-                    .foregroundStyle(.red)
-                } else {
-                    TextField("Peça algo", text: $draft, axis: .vertical)
-                        .lineLimit(1...4)
-                        .focused($focused)
-                        .submitLabel(.send)
-                        .onSubmit(send)
+            .accessibilityLabel("Fechar assistente")
+            Button { assistant.tap() } label: {
+                HStack(spacing: 12) {
+                    VoiceBars(level: assistant.listening ? assistant.level : 0, active: assistant.listening || assistant.speaking)
+                    Text(status).contentTransition(.opacity)
+                    Spacer(minLength: 0)
+                    if assistant.busy || assistant.transcribing { TypingDots() }
                 }
+                .font(.body.weight(.medium))
+                .foregroundStyle(assistant.listening ? Color.red : Color.primary)
+                .padding(.horizontal, 18)
+                .frame(maxWidth: .infinity, minHeight: 58)
+                .contentShape(.capsule)
             }
-            .padding(.horizontal, 16)
-            .frame(minHeight: 50)
-            .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 25))
-            Button {
-                if assistant.listening { assistant.finishListening(send: true) }
-                else if typing { send() }
-                else {
-                    focused = false
-                    Task { await assistant.listen() }
-                }
-            } label: {
-                Image(systemName: assistant.listening ? "stop.fill" : (typing ? "arrow.up" : "mic.fill"))
-                    .font(.title2.weight(.semibold))
-                    .contentTransition(.symbolEffect(.replace))
-                    .frame(width: 58, height: 58)
-            }
-            .buttonStyle(.glassProminent)
-            .buttonBorderShape(.circle)
-            .tint(assistant.listening ? .red : .accentColor)
-            .disabled(assistant.busy || assistant.transcribing || Assistant.unavailable != nil)
+            .buttonStyle(.plain)
+            .glassEffect(.regular.interactive(), in: .capsule)
+            .disabled(Assistant.unavailable != nil)
             .sensoryFeedback(.impact(weight: .medium), trigger: assistant.listening)
-            .accessibilityLabel(assistant.listening ? "Parar e enviar" : (typing ? "Enviar" : "Falar com o assistente"))
+            .accessibilityLabel(status)
         }
-        .animation(.snappy, value: assistant.listening)
-        .animation(.snappy, value: typing)
+        .animation(.snappy, value: status)
     }
+}
 
-    private func send() {
-        let text = draft
-        draft = ""
-        assistant.send(text)
+/// Barras que acompanham a voz.
+private struct VoiceBars: View {
+    let level: Float
+    let active: Bool
+    private let shape: [CGFloat] = [0.5, 0.8, 1, 0.7, 0.45]
+
+    var body: some View {
+        HStack(spacing: 3) {
+            ForEach(shape.indices, id: \.self) { index in
+                Capsule()
+                    .frame(width: 4, height: active ? max(6, 26 * shape[index] * CGFloat(max(level, 0.25))) : 6)
+            }
+        }
+        .frame(width: 32, height: 28)
+        .animation(.easeOut(duration: 0.12), value: level)
+        .animation(.snappy, value: active)
     }
+}
+
+/// Avisa quando a leitura em voz alta termina (completed) ou é interrompida.
+final class SpeechEnd: NSObject, AVSpeechSynthesizerDelegate, @unchecked Sendable {
+    var finished: (@Sendable (Bool) -> Void)?
+    func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) { finished?(true) }
+    func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) { finished?(false) }
 }
 
 /// Três pontos pulsando enquanto o modelo pensa.

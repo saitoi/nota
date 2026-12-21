@@ -19,6 +19,7 @@ enum Screen: Hashable {
     case edit(String)
     case settings
     case trash
+    case categories
 }
 
 struct Home: View {
@@ -126,11 +127,8 @@ struct Home: View {
                         AssistantPanel(assistant: assistant) { id in
                             if path.last != .edit(id) { path.append(.edit(id)) }
                         } close: {
-                            // Fechar encerra a conversa: a próxima começa do zero.
-                            withAnimation(.snappy) {
-                                talking = false
-                                assistant.reset()
-                            }
+                            // Fechar encerra a conversa (onDisappear): a próxima começa do zero.
+                            withAnimation(.snappy) { talking = false }
                         }
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                     } else {
@@ -143,6 +141,7 @@ struct Home: View {
                 case .edit(let id): Editor(id: id)
                 case .settings: SettingsView()
                 case .trash: TrashView()
+                case .categories: CategoriesView()
                 }
             }
         }
@@ -157,6 +156,9 @@ struct Home: View {
         }
         .overlay(alignment: .bottom) { toast }
         .modifier(NewCategoryPrompt())
+        .onChange(of: book.categories) { _, all in
+            if let current = filter, !all.contains(current) { filter = nil }
+        }
         .onChange(of: searching) { _, active in
             if !active && search.isEmpty { searchForced = false }
         }
@@ -418,6 +420,7 @@ struct Home: View {
                 if book.settings.enabled { book.sync(manual: true) }
                 else { path.append(.settings) }
             }.disabled(book.syncing)
+            Button("Categorias", systemImage: "tag") { path.append(.categories) }
             if book.notes.values.contains(where: { $0.isTrashed }) {
                 Button("Excluídas", systemImage: "trash") { path.append(.trash) }
             }

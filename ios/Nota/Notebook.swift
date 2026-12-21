@@ -250,6 +250,24 @@ final class Notebook: ObservableObject {
         return categories.first { $0 == category } ?? category
     }
 
+    /// Apaga categorias criadas pelo usuário: as notas continuam, só ficam sem categoria.
+    /// As padrão (Tarefas, Registros) não são apagadas. Devolve quantas notas mudaram.
+    @discardableResult
+    func deleteCategories(_ list: [NoteCategory]) -> Int {
+        let doomed = Set(list).subtracting(NoteCategory.builtIn)
+        guard !doomed.isEmpty else { return 0 }
+        let ids = notes.values.filter { note in note.category.map(doomed.contains) ?? false }.map(\.id)
+        for id in ids { edit(id) { note in note.set { $0.category = nil } } }
+        perform { db in
+            try db.configure { settings in
+                settings.categories = settings.categories?.filter { name in
+                    NoteCategory(name).map { !doomed.contains($0) } ?? false
+                }
+            }
+        }
+        return ids.count
+    }
+
     /// Notas à espera do nome de uma categoria nova (nil quando não há pedido).
     @Published var naming: [String]?
 

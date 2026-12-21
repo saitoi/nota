@@ -45,3 +45,64 @@ struct NewCategoryPrompt: ViewModifier {
         }
     }
 }
+
+/// Lista de categorias: criar e apagar uma ou várias de uma vez.
+struct CategoriesView: View {
+    @EnvironmentObject private var book: Notebook
+    @State private var selection = Set<NoteCategory>()
+    @State private var confirming: [NoteCategory]?
+    @Environment(\.editMode) private var editMode
+
+    private func count(_ category: NoteCategory) -> Int {
+        book.notes.values.filter { !$0.isTrashed && $0.category == category }.count
+    }
+
+    var body: some View {
+        List(selection: $selection) {
+            Section {
+                ForEach(book.categories) { category in
+                    let fixed = NoteCategory.builtIn.contains(category)
+                    HStack {
+                        Label(category.label, systemImage: category.symbol)
+                        Spacer()
+                        Text("\(count(category))").foregroundStyle(.secondary).monospacedDigit()
+                    }
+                    .tag(category)
+                    .selectionDisabled(fixed)
+                    .deleteDisabled(fixed)
+                }
+                .onDelete { offsets in confirming = offsets.map { book.categories[$0] } }
+            } footer: {
+                Text("Apagar uma categoria não apaga as notas: elas só ficam sem categoria. Tarefas e Registros são fixas.")
+            }
+        }
+        .navigationTitle("Categorias")
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) { EditButton() }
+            ToolbarItem(placement: .bottomBar) {
+                if editMode?.wrappedValue.isEditing == true {
+                    Button("Apagar (\(selection.count))", role: .destructive) { confirming = Array(selection) }
+                        .disabled(selection.isEmpty)
+                } else {
+                    Button("Nova categoria", systemImage: "plus") { book.naming = [] }
+                }
+            }
+        }
+        .confirmationDialog(title, isPresented: Binding(get: { confirming != nil }, set: { if !$0 { confirming = nil } }),
+                            titleVisibility: .visible) {
+            Button("Apagar", role: .destructive) {
+                book.deleteCategories(confirming ?? [])
+                selection.removeAll()
+                confirming = nil
+                withAnimation { editMode?.wrappedValue = .inactive }
+            }
+        } message: {
+            Text("As notas continuam, só ficam sem categoria.")
+        }
+    }
+
+    private var title: String {
+        guard let list = confirming else { return "" }
+        return list.count == 1 ? "Apagar a categoria \(list[0].label)?" : "Apagar \(list.count) categorias?"
+    }
+}

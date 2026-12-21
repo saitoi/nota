@@ -190,3 +190,12 @@ Validação: servidor 17 testes, CLI 35, iOS 36. No iPhone real, os 11 áudios c
 - Puxar a lista para baixo no topo (como para atualizar) abre a busca.
 - Voz no assistente: o microfone grava, o Whisper do app transcreve no aparelho e o pedido é enviado; quando o
   pedido vem por voz, a resposta é lida em voz alta (AVSpeechSynthesizer, pt-BR). O áudio do pedido é apagado.
+
+### Assistente só por voz e exclusões (21/12/2026)
+
+- ✨ abre o painel já ouvindo; a gravação para sozinha 1,3 s depois que você termina de falar (ou em 8 s sem
+  fala). A resposta é lida em voz alta e o painel volta a ouvir; tocar na cápsula interrompe ou retoma.
+- O assistente age sem pedir confirmação e ganhou apagarNotas (vão para Excluídas, recuperáveis) e
+  apagarCategorias (as notas ficam sem categoria; Tarefas e Registros são fixas).
+- ••• › Categorias lista as categorias com a contagem de notas; criar, deslizar para apagar ou Editar para
+  apagar várias de uma vez.

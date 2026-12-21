@@ -693,6 +693,27 @@ final class NotaTests: XCTestCase {
         XCTAssertTrue(note.body.hasPrefix("---\ncategoria: Saúde\n"))
     }
 
+    @MainActor
+    func testDeletingCategoriesKeepsNotesAndBuiltIns() throws {
+        let book = Notebook()
+        let first = try XCTUnwrap(book.newText())
+        let second = try XCTUnwrap(book.newText())
+        let task = try XCTUnwrap(book.newText())
+        let health = try XCTUnwrap(book.createCategory("Saúde"))
+        let empty = try XCTUnwrap(book.createCategory("Viagens"))
+        book.setCategory(health, of: first)
+        book.setCategory(health, of: second)
+        book.setCategory(.tarefa, of: task)
+        XCTAssertTrue(book.categories.contains(empty))
+        XCTAssertEqual(book.deleteCategories([NoteCategory("saude")!, empty, .tarefa]), 2)
+        XCTAssertFalse(book.categories.contains(health))
+        XCTAssertFalse(book.categories.contains(empty))
+        XCTAssertNil(book.notes[first]?.category)
+        XCTAssertNil(book.notes[second]?.category)
+        XCTAssertEqual(book.notes[task]?.category, .tarefa)
+        XCTAssertEqual(book.notes.values.filter { !$0.isTrashed }.count, 3)
+    }
+
     func testBM25RanksByTopicIgnoringAccentsAndPlurals() {
         func make(_ title: String, _ body: String) -> Note {
             var note = Note()

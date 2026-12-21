@@ -151,6 +151,8 @@ private final class ClipWriter: @unchecked Sendable {
 final class Recorder {
     private let engine = AVAudioEngine()
     private var writer: ClipWriter?
+    /// Recebe o volume de cada trecho, em dBFS (usado pelo assistente para notar o silêncio).
+    var onLevel: (@Sendable (Float) -> Void)?
 
     func start(in folder: URL, onError: @escaping @Sendable () -> Void) throws {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true,
@@ -166,8 +168,15 @@ final class Recorder {
             }
             let sink = ClipWriter(folder: folder, onError: onError)
             writer = sink
+            let level = onLevel
             input.installTap(onBus: 0, bufferSize: 4096, format: nil) { buffer, _ in
                 sink.consume(buffer)
+                if let level, let samples = buffer.floatChannelData?[0], buffer.frameLength > 0 {
+                    var sum: Float = 0
+                    for index in 0..<Int(buffer.frameLength) { sum += samples[index] * samples[index] }
+                    let rms = (sum / Float(buffer.frameLength)).squareRoot()
+                    level(20 * log10(max(rms, 0.000_01)))
+                }
             }
             engine.prepare()
             try engine.start()
