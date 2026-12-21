@@ -61,6 +61,35 @@ enum WhisperBatch {
     }
 }
 
+/// Trechos gravados convertidos para 16 kHz mono, o formato dos modelos locais.
+enum AudioSamples {
+    static func read(_ clip: URL) throws -> [Float] {
+        let file = try AVAudioFile(forReading: clip)
+        guard file.length > 0, file.length <= Int64(file.processingFormat.sampleRate * 60),
+              let input = AVAudioPCMBuffer(pcmFormat: file.processingFormat,
+                                          frameCapacity: AVAudioFrameCount(file.length)),
+              let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16000,
+                                         channels: 1, interleaved: false),
+              let converter = AVAudioConverter(from: file.processingFormat, to: format),
+              let output = AVAudioPCMBuffer(pcmFormat: format,
+                  frameCapacity: AVAudioFrameCount(ceil(Double(file.length) * 16000 / file.processingFormat.sampleRate)) + 64)
+        else { throw Notice("Trecho de áudio incompatível com a transcrição local.") }
+        try file.read(into: input)
+        var supplied = false
+        var error: NSError?
+        let status = converter.convert(to: output, error: &error) { _, state in
+            if supplied { state.pointee = .endOfStream; return nil }
+            supplied = true
+            state.pointee = .haveData
+            return input
+        }
+        guard status != .error, error == nil, let channel = output.floatChannelData?[0] else {
+            throw Notice("Não foi possível converter o áudio. Os trechos originais estão preservados.")
+        }
+        return Array(UnsafeBufferPointer(start: channel, count: Int(output.frameLength)))
+    }
+}
+
 #if canImport(whisper)
 import whisper
 
@@ -176,33 +205,127 @@ private actor EmbeddedWhisper {
         }
         for clip in clips.files {
             try Task.checkCancellation()
-            let file = try AVAudioFile(forReading: clip)
-            guard file.length > 0, file.length <= Int64(file.processingFormat.sampleRate * 60),
-                  let input = AVAudioPCMBuffer(pcmFormat: file.processingFormat,
-                                              frameCapacity: AVAudioFrameCount(file.length)),
-                  let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16000,
-                                             channels: 1, interleaved: false),
-                  let converter = AVAudioConverter(from: file.processingFormat, to: format),
-                  let output = AVAudioPCMBuffer(pcmFormat: format,
-                      frameCapacity: AVAudioFrameCount(ceil(Double(file.length) * 16000 / file.processingFormat.sampleRate)) + 64)
-            else { throw Notice("Trecho de áudio incompatível com a transcrição local.") }
-            try file.read(into: input)
-            var supplied = false
-            var error: NSError?
-            let status = converter.convert(to: output, error: &error) { _, state in
-                if supplied { state.pointee = .endOfStream; return nil }
-                supplied = true
-                state.pointee = .haveData
-                return input
-            }
-            guard status != .error, error == nil, let channel = output.floatChannelData?[0] else {
-                throw Notice("Não foi possível converter o áudio. Os trechos originais estão preservados.")
-            }
-            samples.append(contentsOf: UnsafeBufferPointer(start: channel, count: Int(output.frameLength)))
+            samples.append(contentsOf: try AudioSamples.read(clip))
             while samples.count > WhisperBatch.limit { try await recognize(WhisperBatch.cut(samples)) }
         }
         try await recognize(samples.count)
         let text = WhisperBatch.clean(transcript).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { throw Notice.noSpeech }
+        return (text, clips.damaged)
+    }
+}
+#endif
+
+/// Modelo que transcreve as notas. O Whisper vem no app; o Cohere Nano é baixado sob pedido, em teste.
+enum SpeechModel: String, CaseIterable, Sendable {
+    case whisper, cohere
+
+    static let key = "transcricao.modelo"
+
+    static var chosen: SpeechModel {
+        SpeechModel(rawValue: UserDefaults.standard.string(forKey: key) ?? "") ?? .whisper
+    }
+}
+
+#if canImport(FluidAudio)
+import CoreML
+import FluidAudio
+
+/// Cohere Transcribe 2 Nano (450M, Apache 2.0) pelo FluidAudio, no Neural Engine.
+/// Baixa ~435 MB do Hugging Face uma vez; depois funciona sem internet.
+actor EmbeddedCohere {
+    static let shared = EmbeddedCohere()
+    private static let repo = Repo.cohereTranscribe2NanoCoreml
+    private static let files = [ModelNames.CohereTranscribe.encoderV3CompiledFile,
+                                ModelNames.CohereTranscribe.decoderCacheExternalV5Int8CompiledFile,
+                                ModelNames.CohereTranscribe.crossKVCompiledFile,
+                                ModelNames.CohereTranscribe.vocab]
+
+    static var folder: URL { MLModelConfigurationUtils.defaultModelsDirectory(for: repo) }
+
+    static var downloaded: Bool {
+        files.allSatisfy { FileManager.default.fileExists(atPath: folder.appendingPathComponent($0).path) }
+    }
+
+    /// Baixa o modelo (sem a parte de horário por palavra) e o deixa fora do backup do iCloud.
+    static func download(progress: @escaping @Sendable (Double) -> Void) async throws {
+        try await ModelHub.download(repo, to: MLModelConfigurationUtils.defaultModelsDirectory(),
+                                    variant: "base") { progress($0.fractionCompleted) }
+        var root = MLModelConfigurationUtils.defaultModelsDirectory()
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try? root.setResourceValues(values)
+        guard downloaded else { throw Notice("O modelo não foi baixado por completo. Tente de novo.") }
+    }
+
+    private var models: CoherePipeline.LoadedModels?
+    private let pipeline = CoherePipeline()
+    /// Neural Engine por padrão: mais rápido, mas o iOS prepara o modelo de novo a cada abertura do app.
+    private let units: MLComputeUnits
+
+    init(units: MLComputeUnits = .cpuAndNeuralEngine) {
+        self.units = units
+    }
+    private var users = 0
+    private var pins = 0
+    private var release: Task<Void, Never>?
+
+    func load() async throws -> CoherePipeline.LoadedModels {
+        release?.cancel()
+        release = nil
+        if let models { return models }
+        guard Self.downloaded else { throw Notice("Baixe o modelo Cohere em Ajustes.") }
+        let folder = Self.folder
+        let fresh = try await CoherePipeline.loadModels(encoderDir: folder, decoderDir: folder, vocabDir: folder,
+                                                        model: .transcribe2Nano, computeUnits: units,
+                                                        wordTimestamps: false)
+        models = fresh
+        return fresh
+    }
+
+    private func idle() {
+        guard users == 0, pins == 0, models != nil else { return }
+        release?.cancel()
+        release = Task {
+            try? await Task.sleep(for: .seconds(60))
+            guard !Task.isCancelled else { return }
+            self.unload()
+        }
+    }
+
+    private func unload() {
+        guard users == 0, pins == 0 else { return }
+        models = nil
+    }
+
+    func pin(_ on: Bool) async {
+        if on {
+            pins += 1
+            _ = try? await load()
+        } else {
+            pins = max(0, pins - 1)
+            idle()
+        }
+    }
+
+    func transcribe(_ folder: URL, clean: Bool = true) async throws -> (text: String, damaged: Bool) {
+        users += 1
+        defer {
+            users -= 1
+            idle()
+        }
+        let models = try await load()
+        let clips = try Clips.readable(in: folder)
+        var samples = [Float]()
+        for clip in clips.files {
+            try Task.checkCancellation()
+            samples.append(contentsOf: try AudioSamples.read(clip))
+        }
+        guard !WhisperBatch.silent(samples[...]) else { throw Notice.noSpeech }
+        let result = try await pipeline.transcribeLong(audio: samples, models: models, language: .portuguese,
+                                                       transcriptMode: clean ? .clean : .verbatim,
+                                                       skipSilentWindows: true)
+        let text = result.text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { throw Notice.noSpeech }
         return (text, clips.damaged)
     }
@@ -295,6 +418,11 @@ enum LocalSpeech {
     }
 
     static func prepare(install: Bool) async throws -> String {
+        #if canImport(FluidAudio)
+        if SpeechModel.chosen == .cohere, EmbeddedCohere.downloaded {
+            return "Transcrição offline pronta (Cohere Nano)"
+        }
+        #endif
         #if canImport(whisper)
         if bundledWhisper != nil {
             return "Transcrição offline pronta"
@@ -312,6 +440,12 @@ enum LocalSpeech {
 
     /// Mantém o Whisper na memória enquanto o assistente está aberto (o pedido seguinte não recarrega o modelo).
     static func keepLoaded(_ on: Bool) {
+        #if canImport(FluidAudio)
+        if SpeechModel.chosen == .cohere, EmbeddedCohere.downloaded {
+            Task(priority: on ? .userInitiated : .utility) { await EmbeddedCohere.shared.pin(on) }
+            return
+        }
+        #endif
         #if canImport(whisper)
         guard let model = bundledWhisper else { return }
         Task(priority: on ? .userInitiated : .utility) { await EmbeddedWhisper.shared.pin(on, model: model) }
@@ -319,7 +453,23 @@ enum LocalSpeech {
     }
 
     /// command: pedido curto ao assistente (sem contexto entre lotes, com prioridade).
-    static func transcribe(_ folder: URL, command: Bool = false) async throws -> (text: String, damaged: Bool) {
+    /// model: força um modelo (testes); sem ele, vale a escolha dos Ajustes.
+    /// Se o Cohere falhar por outro motivo que não a falta de fala, o Whisper transcreve.
+    static func transcribe(_ folder: URL, command: Bool = false,
+                           model: SpeechModel? = nil) async throws -> (text: String, damaged: Bool) {
+        #if canImport(FluidAudio)
+        if (model ?? SpeechModel.chosen) == .cohere, EmbeddedCohere.downloaded {
+            do {
+                return try await EmbeddedCohere.shared.transcribe(folder)
+            } catch let notice as Notice where notice.noSpeech {
+                throw notice
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                if model == .cohere { throw error }
+            }
+        }
+        #endif
         #if canImport(whisper)
         if let model = bundledWhisper {
             return try await EmbeddedWhisper.shared.transcribe(folder, model: model, command: command)

@@ -1,0 +1,13 @@
+{
+ "condominio": "Reunião com o pessoal do condomínio. Ficou decidido que a pintura da fachada começa em março, a empresa escolhida foi a mais barata das três propostas e cada apartamento vai pagar em quatro parcelas.",
+ "estudos": "Plano de estudos para o próximo semestre. Quero dedicar as manhãs de segunda, quarta e sexta à leitura dos capítulos sobre história econômica do Brasil, começando pelo ciclo do café e passando pela industrialização. Nas tardes de terça e quinta, vou revisar as anotações e montar resumos com perguntas, porque percebi que só reler não fixa o conteúdo. Também preciso separar um tempo para os exercícios de estatística, que ficaram atrasados. A professora sugeriu resolver as listas antigas antes da prova e comparar as respostas com os colegas do grupo. No fim de cada mês, faço uma revisão geral e ajusto o plano conforme o que deu certo e o que não funcionou.",
+ "jardim": "Ideia para o projeto de jardinagem: plantar manjericão e alecrim na varanda, comprar um vaso maior para a pimenteira e testar um sistema de irrigação por gotejamento feito com garrafas recicladas.",
+ "jardim-robotica": "Ideia para o projeto de jardinagem: plantar manjericão e alecrim na varanda, comprar um vaso maior para a pimenteira e testar um sistema de irrigação por gotejamento feito com garrafas recicladas.",
+ "oficina": "Lembrar de ligar para a oficina amanhã cedo e perguntar se a peça do freio já chegou. Se não tiver chegado, remarcar a revisão para a semana que vem e avisar a Juliana que o carro vai ficar parado.",
+ "pedido-busca": "Mostre as notas sobre a viagem para Ouro Preto.",
+ "pedido-tarefa": "Marque como concluída a tarefa de comprar ração para o gato.",
+ "pedido-tarefa-robotica": "Marque como concluída a tarefa de comprar ração para o gato.",
+ "servidor": "Configurar o servidor com Docker, abrir a porta do Nginx no firewall e renovar o certificado do Let's Encrypt antes de sexta-feira, senão o site da associação de moradores sai do ar.",
+ "torta": "Receita da torta de limão da tia Cida: bater no liquidificador o leite condensado com o suco de três limões, despejar sobre a massa de biscoito e levar à geladeira por pelo menos duas horas antes de cobrir com o merengue.",
+ "torta-robotica": "Receita da torta de limão da tia Cida: bater no liquidificador o leite condensado com o suco de três limões, despejar sobre a massa de biscoito e levar à geladeira por pelo menos duas horas antes de cobrir com o merengue."
+}

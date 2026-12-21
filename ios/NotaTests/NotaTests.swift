@@ -859,3 +859,135 @@ final class NotaTests: XCTestCase {
         XCTAssertEqual(SummarizedBody(note.body)?.transcript, "- [x] dito")
     }
 }
+
+/// Compara Whisper e Cohere Nano em áudios sintéticos e fictícios (vozes do macOS), limpos e com ruído.
+/// Só no iPhone: baixa o Cohere Nano (~435 MB) na primeira vez.
+final class TranscriptionComparisonTests: XCTestCase {
+    private static let numbers = ["zero": "0", "dois": "2", "duas": "2", "três": "3", "quatro": "4", "cinco": "5",
+                                  "seis": "6", "sete": "7", "oito": "8", "nove": "9", "dez": "10"]
+
+    static func words(_ text: String) -> [String] {
+        let lowered = text.lowercased().replacingOccurrences(of: "’", with: "'")
+        let kept = lowered.unicodeScalars.map { CharacterSet.letters.contains($0) || CharacterSet.decimalDigits.contains($0) || $0 == "'" ? Character($0) : " " }
+        return String(kept).split(separator: " ").map { numbers[String($0)] ?? String($0) }
+    }
+
+    static func errors(_ reference: [String], _ hypothesis: [String]) -> Int {
+        var previous = Array(0...hypothesis.count)
+        for (i, word) in reference.enumerated() {
+            var current = [i + 1] + Array(repeating: 0, count: hypothesis.count)
+            for (j, other) in hypothesis.enumerated() {
+                current[j + 1] = min(previous[j + 1] + 1, current[j] + 1, previous[j] + (word == other ? 0 : 1))
+            }
+            previous = current
+        }
+        return previous[hypothesis.count]
+    }
+
+    func testWordErrorRateHelper() {
+        XCTAssertEqual(Self.words("Três limões, Let’s Encrypt!"), ["3", "limões", "let's", "encrypt"])
+        XCTAssertEqual(Self.errors(["a", "b", "c"], ["a", "x", "c", "d"]), 2)
+    }
+
+    /// Copia os trechos e soma ruído branco com a relação sinal-ruído pedida.
+    private func copy(_ source: URL, noise snr: Float?) throws -> URL {
+        let target = FileManager.default.temporaryDirectory.appendingPathComponent("asr-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: target, withIntermediateDirectories: true)
+        for clip in try Clips.files(in: source) {
+            let destination = target.appendingPathComponent(clip.lastPathComponent)
+            guard let snr else {
+                try FileManager.default.copyItem(at: clip, to: destination)
+                continue
+            }
+            var samples = try AudioSamples.read(clip)
+            let power = samples.reduce(0) { $0 + $1 * $1 } / Float(samples.count)
+            let deviation = (power / pow(10, snr / 10)).squareRoot()
+            var generator = SystemRandomNumberGenerator()
+            for index in samples.indices {
+                let u1 = Float.random(in: Float.ulpOfOne..<1, using: &generator)
+                let u2 = Float.random(in: 0..<1, using: &generator)
+                samples[index] += deviation * (-2 * log(u1)).squareRoot() * cos(2 * .pi * u2)
+            }
+            let format = try XCTUnwrap(AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16000, channels: 1, interleaved: false))
+            let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(samples.count)))
+            buffer.frameLength = AVAudioFrameCount(samples.count)
+            samples.withUnsafeBufferPointer { buffer.floatChannelData![0].update(from: $0.baseAddress!, count: samples.count) }
+            let file = try AVAudioFile(forWriting: destination, settings: format.settings,
+                                       commonFormat: .pcmFormatFloat32, interleaved: false)
+            try file.write(from: buffer)
+        }
+        return target
+    }
+
+    func testCompareWhisperAndCohereOnSyntheticPortuguese() async throws {
+        #if targetEnvironment(simulator)
+        throw XCTSkip("O Neural Engine e as medições valem só no iPhone.")
+        #else
+        let root = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "asr", withExtension: nil, subdirectory: "Fixtures"))
+        let references = try JSONDecoder().decode([String: String].self,
+                                                  from: Data(contentsOf: root.appendingPathComponent("referencias.json")))
+        let clock = ContinuousClock()
+        if !EmbeddedCohere.downloaded {
+            let fetch = try await clock.measure { try await EmbeddedCohere.download { _ in } }
+            print("NOTA-ASR download cohere=\(fetch)")
+        }
+        let coldCohere = try await clock.measure { _ = try await EmbeddedCohere.shared.load() }
+        print("NOTA-ASR carga cohere=\(coldCohere)")
+        let warm = try copy(root.appendingPathComponent("pedido-busca"), noise: nil)
+        let coldWhisper = try await clock.measure { _ = try await LocalSpeech.transcribe(warm, model: .whisper) }
+        print("NOTA-ASR carga+1º whisper=\(coldWhisper)")
+        LocalSpeech.keepLoaded(true)
+        await EmbeddedCohere.shared.pin(true)
+        defer { LocalSpeech.keepLoaded(false) }
+
+        var totals: [String: (errors: Int, words: Int, seconds: Double)] = [:]
+        var audioSeconds = 0.0
+        for (name, reference) in references.sorted(by: { $0.key < $1.key }) {
+            for snr: Float? in [nil, 10] {
+                let folder = try copy(root.appendingPathComponent(name), noise: snr)
+                defer { try? FileManager.default.removeItem(at: folder) }
+                let length = Clips.duration(try Clips.files(in: folder))
+                audioSeconds += length
+                for model in SpeechModel.allCases {
+                    var text = ""
+                    let elapsed = try await clock.measure {
+                        do { text = try await LocalSpeech.transcribe(folder, model: model).text } catch let notice as Notice where notice.noSpeech { text = "" }
+                    }
+                    let expected = Self.words(reference)
+                    let wrong = Self.errors(expected, Self.words(text))
+                    let seconds = Double(elapsed.components.seconds) + Double(elapsed.components.attoseconds) / 1e18
+                    let key = "\(model.rawValue)-\(snr == nil ? "limpo" : "ruido")\(name.hasSuffix("-robotica") ? "-robotica" : "")"
+                    let sum = totals[key] ?? (0, 0, 0)
+                    totals[key] = (sum.errors + wrong, sum.words + expected.count, sum.seconds + seconds)
+                    print(String(format: "NOTA-ASR %@ %@ %.1fs wer=%.1f%% tempo=%.2fs | %@", key, name, length,
+                                 100 * Double(wrong) / Double(expected.count), seconds, text.replacingOccurrences(of: "\n", with: " ")))
+                }
+            }
+        }
+        for (key, sum) in totals.sorted(by: { $0.key < $1.key }) {
+            print(String(format: "NOTA-ASR TOTAL %@ wer=%.2f%% (%d/%d) tempo=%.2fs", key,
+                         100 * Double(sum.errors) / Double(sum.words), sum.errors, sum.words, sum.seconds))
+        }
+        print(String(format: "NOTA-ASR audio=%.1fs (limpo + ruído)", audioSeconds))
+
+        // Cohere na GPU: sem a preparação do Neural Engine a cada abertura do app.
+        let gpu = EmbeddedCohere(units: .cpuAndGPU)
+        let gpuLoad = try await clock.measure { _ = try await gpu.load() }
+        print("NOTA-ASR carga cohere-gpu=\(gpuLoad)")
+        var gpuErrors = 0, gpuWords = 0
+        var gpuTime = Duration.zero
+        for (name, reference) in references where !name.hasSuffix("-robotica") {
+            let folder = try copy(root.appendingPathComponent(name), noise: nil)
+            defer { try? FileManager.default.removeItem(at: folder) }
+            var text = ""
+            gpuTime += try await clock.measure { text = try await gpu.transcribe(folder).text }
+            let expected = Self.words(reference)
+            gpuErrors += Self.errors(expected, Self.words(text))
+            gpuWords += expected.count
+        }
+        print(String(format: "NOTA-ASR TOTAL cohere-gpu-limpo wer=%.2f%% (%d/%d) tempo=", 100 * Double(gpuErrors) / Double(gpuWords),
+                     gpuErrors, gpuWords) + "\(gpuTime)")
+        XCTAssertNotNil(totals["cohere-limpo"])
+        #endif
+    }
+}

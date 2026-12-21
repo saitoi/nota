@@ -13,6 +13,9 @@ struct SettingsView: View {
     @State private var disconnect = false
     @State private var authorize = false
     @AppStorage(NoteFinder.modeKey) private var hybridSearch = true
+    @AppStorage(SpeechModel.key) private var speechModel = SpeechModel.whisper.rawValue
+    @State private var fetching: Double?
+    @State private var cohereReady = false
 
     private var origin: String { book.settings.origin }
     private var connected: Bool { !origin.isEmpty && hasKey }
@@ -31,10 +34,25 @@ struct SettingsView: View {
                 } else if !voiceReady {
                     Button("Baixar português do Brasil") { Task { await check(install: true) } }
                 }
+                #if canImport(FluidAudio)
+                Picker("Modelo", selection: $speechModel) {
+                    Text("Whisper").tag(SpeechModel.whisper.rawValue)
+                    Text("Cohere Nano (teste)").tag(SpeechModel.cohere.rawValue)
+                }
+                if speechModel == SpeechModel.cohere.rawValue && !cohereReady {
+                    if let fetching {
+                        ProgressView("Baixando o Cohere Nano", value: fetching)
+                    } else {
+                        Button("Baixar o Cohere Nano (cerca de 435 MB)") { Task { await fetchCohere() } }
+                    }
+                }
+                #endif
             } header: {
                 Text("Transcrição")
             } footer: {
-                Text("O áudio é transcrito no próprio iPhone, sem internet.")
+                Text(speechModel == SpeechModel.cohere.rawValue
+                     ? "O Cohere Nano está em teste: é mais rápido, mas leva uns 20 s para se preparar na primeira transcrição depois que o app abre. Se ele falhar, o Whisper transcreve. Funciona sem internet."
+                     : "O áudio é transcrito no próprio iPhone, sem internet.")
             }
 
             Section {
@@ -116,6 +134,7 @@ struct SettingsView: View {
             hasKey = !origin.isEmpty && (try? TokenVault.read(origin)) != nil
         }
         .task { await check(install: false) }
+        .onChange(of: speechModel) { Task { await check(install: false) } }
         .confirmationDialog("Enviar notas para \(address)?", isPresented: $authorize, titleVisibility: .visible) {
             Button("Conectar e sincronizar") {
                 if book.configure(origin: address, token: key, enabled: true, review: book.settings.automaticReview) {
@@ -141,7 +160,23 @@ struct SettingsView: View {
         if value > 0 { LabeledContent(title, value: "\(value)") }
     }
 
+    #if canImport(FluidAudio)
+    private func fetchCohere() async {
+        fetching = 0
+        defer { fetching = nil }
+        do {
+            try await EmbeddedCohere.download { value in Task { @MainActor in fetching = value } }
+            await check(install: false)
+        } catch {
+            book.show((error as? Notice)?.message ?? "Não foi possível baixar o modelo. Confira a internet e o espaço livre.")
+        }
+    }
+    #endif
+
     private func check(install: Bool) async {
+        #if canImport(FluidAudio)
+        cohereReady = EmbeddedCohere.downloaded
+        #endif
         preparing = install
         defer { preparing = false }
         do {

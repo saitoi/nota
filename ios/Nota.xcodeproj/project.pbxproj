@@ -28,6 +28,7 @@
 		B15000000000000000000001 /* Vendor/whisper.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = B15000000000000000000002 /* Vendor/whisper.xcframework */; };
 		B15000000000000000000003 /* Models in Resources */ = {isa = PBXBuildFile; fileRef = B15000000000000000000004 /* Models */; };
 		B15000000000000000000005 /* NotaTests/Fixtures in Resources */ = {isa = PBXBuildFile; fileRef = B15000000000000000000006 /* NotaTests/Fixtures */; };
+		C15000000000000000000001 /* FluidAudio in Frameworks */ = {isa = PBXBuildFile; productRef = C15000000000000000000002 /* FluidAudio */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -74,6 +75,7 @@
 			files = (
 				A15000000000000000000042 /* libsqlite3.tbd in Frameworks */,
 				B15000000000000000000001 /* Vendor/whisper.xcframework in Frameworks */,
+				C15000000000000000000001 /* FluidAudio in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -173,6 +175,9 @@
 			dependencies = (
 			);
 			name = Nota;
+			packageProductDependencies = (
+				C15000000000000000000002 /* FluidAudio */,
+			);
 			productName = Nota;
 			productReference = A1500000000000000000003E /* Nota.app */;
 			productType = "com.apple.product-type.application";
@@ -224,6 +229,9 @@
 				Base,
 			);
 			mainGroup = A15000000000000000000014;
+			packageReferences = (
+				C15000000000000000000003 /* XCRemoteSwiftPackageReference "FluidAudio" */,
+			);
 			productRefGroup = A15000000000000000000017 /* Products */;
 			projectDirPath = "";
 			projectRoot = "";
@@ -443,6 +451,25 @@
 			defaultConfigurationName = Release;
 		};
 /* End XCConfigurationList section */
+
+/* Begin XCRemoteSwiftPackageReference section */
+		C15000000000000000000003 /* XCRemoteSwiftPackageReference "FluidAudio" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/FluidInference/FluidAudio.git";
+			requirement = {
+				kind = exactVersion;
+				version = 0.18.8;
+			};
+		};
+/* End XCRemoteSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		C15000000000000000000002 /* FluidAudio */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = C15000000000000000000003 /* XCRemoteSwiftPackageReference "FluidAudio" */;
+			productName = FluidAudio;
+		};
+/* End XCSwiftPackageProductDependency section */
 	};
 	rootObject = A15000000000000000000001 /* Project object */;
 }
