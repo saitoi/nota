@@ -557,7 +557,6 @@ struct Home: View {
                             search = ""
                             filter = nil
                             found = Set(ids)
-                            talking = false
                         }
                     }
                     withAnimation(.snappy) { talking = true }

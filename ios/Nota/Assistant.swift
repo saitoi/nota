@@ -35,14 +35,14 @@ final class Assistant: ObservableObject {
     @Published private(set) var listeningSince = Date()
     /// O painel está aberto: depois de cada resposta, volta a ouvir.
     var conversing = false
-    /// Mostra notas filtradas na lista (a tela principal fecha o painel e filtra).
+    /// Filtra a lista principal com essas notas (o painel continua aberto).
     var present: ((_ ids: [String]) -> Void)?
-    /// Neste pedido as notas foram mostradas na tela: sem balão de resposta.
-    private var presented = false
+    /// Notas encontradas neste pedido. Se o pedido só buscou (nada feito nem lido), elas viram o
+    /// filtro da lista e não há balão de resposta, qualquer que seja a ferramenta que o modelo usou.
+    private var searched = [String]()
+    private var acted = false
     /// Resposta pronta de uma ferramenta (a lista do que o assistente faz), no lugar da do modelo.
     private var fixedReply: String?
-    /// Fechou para mostrar notas: a conversa continua na próxima abertura ("apaga essas").
-    private var keepContext = false
     /// Escuta que recomeçou sozinha após uma resposta: se ninguém falar, para sem aviso.
     private var autoListen = false
     private var recorder: Recorder?
@@ -83,6 +83,7 @@ final class Assistant: ObservableObject {
     }
 
     func log(_ text: String, note: String? = nil, undo: (@MainActor () -> Void)? = nil) {
+        acted = true
         messages.append(Message(kind: .action, text: text, noteID: note, undo: undo))
     }
 
@@ -114,7 +115,7 @@ final class Assistant: ObservableObject {
         let today = Date().formatted(.dateTime.weekday(.wide).day().month(.wide).year())
         let categories = (book?.categories ?? NoteCategory.builtIn).map(\.label).joined(separator: ", ")
         let tools: [any Tool] = [
-            ShowNotes(assistant: self), FindNotes(assistant: self), ListNotes(assistant: self), ReadNote(assistant: self),
+            FindNotes(assistant: self), ReadNote(assistant: self),
             CompleteNotes(assistant: self), CategorizeNotes(assistant: self), CreateCategory(assistant: self),
             CheckItem(assistant: self), CreateNote(assistant: self), MergeNotes(assistant: self),
             DeleteNotes(assistant: self), DeleteCategories(assistant: self), Undo(assistant: self),
@@ -124,9 +125,10 @@ final class Assistant: ObservableObject {
             Você é o assistente do app Nota e organiza as notas do usuário. Hoje é \(today). \
             Faça o que for pedido na hora, usando as ferramentas, sem pedir confirmação e sem perguntar \
             se deve fazer. Nunca invente notas, referências ou resultados. As notas são citadas por \
-            referências como n1 e n2, que só existem depois de buscarNotas ou listarNotas: para agir sobre \
+            referências como n1 e n2, que só existem depois de buscarNotas: para agir sobre \
             notas pelo assunto, busque e aja em seguida com as referências encontradas. Quando o usuário só \
-            quiser buscar, achar, ver ou mostrar notas, use mostrarNotas e não escreva resposta. Se perguntar \
+            quiser buscar, achar, ver ou mostrar notas, use buscarNotas: o app mostra as notas \
+            na tela, então responda apenas "Pronto", sem descrevê-las. Se perguntar \
             o que você sabe fazer, use ajuda. Para juntar notas numa só, use juntarNotas. Se o pedido estiver \
             no plural ou disser todas, aja em todas as que correspondem; se for no singular, use a mais \
             relevante. Só pergunte algo quando a busca não encontrar nada. Apagar notas as move para \
@@ -240,12 +242,13 @@ final class Assistant: ObservableObject {
         else if !busy && !transcribing { Task { await listen() } }
     }
 
-    /// Mostra as notas na lista principal e fecha o painel, guardando a conversa.
-    func show(_ ids: [String]) {
-        presented = true
-        keepContext = true
-        present?(ids)
+    /// Notas que uma busca ou listagem encontrou neste pedido.
+    func saw(_ ids: [String]) {
+        for id in ids where !searched.contains(id) { searched.append(id) }
     }
+
+    /// O pedido leu o conteúdo de uma nota: a resposta é texto, não um filtro.
+    func consulted() { acted = true }
 
     /// Texto que aparece como resposta, sem passar pelo modelo.
     func answer(_ text: String) { fixedReply = text }
@@ -260,13 +263,7 @@ final class Assistant: ObservableObject {
 
     func close() {
         conversing = false
-        if keepContext {
-            keepContext = false
-            finishListening(send: false)
-            messages.removeAll()
-        } else {
-            reset()
-        }
+        reset()
         LocalSpeech.keepLoaded(false)
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
     }
@@ -284,7 +281,8 @@ final class Assistant: ObservableObject {
         guard !prompt.isEmpty, !busy else { return }
         messages.append(Message(kind: .user, text: prompt))
         busy = true
-        presented = false
+        searched.removeAll()
+        acted = false
         fixedReply = nil
         Task {
             defer { busy = false }
@@ -314,11 +312,15 @@ final class Assistant: ObservableObject {
         }
     }
 
-    /// Só texto, sem voz. Notas mostradas na tela dispensam o balão; depois, volta a ouvir.
+    /// Só texto, sem voz. Um pedido que só buscou filtra a lista, sem balão. Depois, volta a ouvir.
     private func finish(_ reply: String) {
-        if !presented { messages.append(Message(kind: .reply, text: fixedReply ?? reply)) }
+        if !acted, fixedReply == nil, !searched.isEmpty {
+            present?(searched)
+        } else {
+            messages.append(Message(kind: .reply, text: fixedReply ?? reply))
+        }
         fixedReply = nil
-        guard conversing, !presented else { return }
+        guard conversing else { return }
         autoListen = true
         Task { await listen() }
     }
@@ -347,59 +349,42 @@ struct TaskItem {
     }
 }
 
-private let notFound = "Referência desconhecida. Use buscarNotas ou listarNotas para obter referências."
+private let notFound = "Referência desconhecida. Use buscarNotas para obter referências."
 
 struct FindNotes: Tool {
     let assistant: Assistant
     let name = "buscarNotas"
-    let description = "Busca notas por assunto (BM25 local). Devolve até 8 notas com referência, título e resumo de uma linha."
+    let description = "Busca notas e as mostra na tela, como um filtro da lista: por assunto, por categoria ou só as tarefas pendentes. Devolve até 8 notas com referência, título e resumo de uma linha."
 
     @Generable
     struct Arguments {
-        @Guide(description: "Palavras-chave do assunto, incluindo sinônimos e variações; sem frases")
+        @Guide(description: "Palavras-chave do assunto, com sinônimos; vazio para buscar só por categoria ou pendentes")
         var consulta: String
         @Guide(description: "Nome de categoria para restringir, ou vazio")
         var categoria: String?
+        @Guide(description: "true para só tarefas não concluídas")
+        var pendentes: Bool
     }
 
     @MainActor
     func call(arguments: Arguments) async throws -> String {
         guard let book = assistant.book else { return "Notas indisponíveis." }
         let category = NoteCategory(arguments.categoria)
-        let hits = await book.find(arguments.consulta, limit: category == nil ? 8 : 60)
-        let found = hits.compactMap { book.notes[$0.id] }
-            .filter { !$0.isTrashed && (category == nil || $0.category == category) }
-            .prefix(8).map(assistant.describe)
-        return found.isEmpty ? "Nenhuma nota encontrada para “\(arguments.consulta)”." : found.joined(separator: "\n")
-    }
-}
-
-struct ListNotes: Tool {
-    let assistant: Assistant
-    let name = "listarNotas"
-    let description = "Lista as notas mais recentes, opcionalmente de uma categoria ou só as tarefas pendentes."
-
-    @Generable
-    struct Arguments {
-        @Guide(description: "Nome de categoria, ou vazio para todas")
-        var categoria: String?
-        @Guide(description: "true para listar só tarefas não concluídas")
-        var somentePendentes: Bool?
-    }
-
-    func call(arguments: Arguments) async throws -> String {
-        await MainActor.run {
-            guard let book = assistant.book else { return "Notas indisponíveis." }
-            let category = NoteCategory(arguments.categoria)
-            let pending = arguments.somentePendentes == true
-            let notes = book.notes.values
-                .filter { !$0.isTrashed && (category == nil || $0.category == category) }
-                .filter { !pending || ($0.category == .tarefa && !$0.isCompleted) }
-                .sorted { $0.date > $1.date }
-            guard !notes.isEmpty else { return "Nenhuma nota." }
-            let shown = notes.prefix(15).map(assistant.describe).joined(separator: "\n")
-            return notes.count > 15 ? shown + "\n(e mais \(notes.count - 15); use buscarNotas para filtrar)" : shown
+        func fits(_ note: Note) -> Bool {
+            !note.isTrashed && (category == nil || note.category == category)
+                && (!arguments.pendentes || (note.category == .tarefa && !note.isCompleted))
         }
+        let notes: [Note]
+        if SearchTerms.tokens(arguments.consulta).isEmpty {
+            notes = book.notes.values.filter(fits).sorted { $0.modified > $1.modified }
+        } else {
+            notes = await book.find(arguments.consulta, limit: 60).compactMap { book.notes[$0.id] }.filter(fits)
+        }
+        guard !notes.isEmpty else { return "Nenhuma nota encontrada." }
+        // Se o pedido só buscou, essas notas viram o filtro da lista (sem balão de resposta).
+        assistant.saw(notes.map(\.id))
+        let listed = notes.prefix(8).map(assistant.describe).joined(separator: "\n")
+        return notes.count > 8 ? listed + "\n(e mais \(notes.count - 8) na tela)" : listed
     }
 }
 
@@ -417,6 +402,7 @@ struct ReadNote: Tool {
     func call(arguments: Arguments) async throws -> String {
         await MainActor.run {
             guard let note = assistant.note(arguments.nota) else { return notFound }
+            assistant.consulted()
             var text = assistant.describe(note)
             let summary = SummarizedBody(note.body)?.summary ?? String(note.content.prefix(400))
             let items = TaskItem.items(of: note)
@@ -565,43 +551,6 @@ struct DeleteCategories: Tool {
             parts += problems
             return parts.joined(separator: ". ")
         }
-    }
-}
-
-struct ShowNotes: Tool {
-    let assistant: Assistant
-    let name = "mostrarNotas"
-    let description = "Mostra na tela, como um filtro da lista, as notas sobre um assunto, de uma categoria ou as tarefas pendentes."
-
-    @Generable
-    struct Arguments {
-        @Guide(description: "Palavras-chave do assunto, com sinônimos; vazio para mostrar por categoria")
-        var consulta: String
-        @Guide(description: "Nome de categoria para restringir, ou vazio")
-        var categoria: String?
-        @Guide(description: "true para só tarefas não concluídas")
-        var pendentes: Bool
-    }
-
-    @MainActor
-    func call(arguments: Arguments) async throws -> String {
-        guard let book = assistant.book else { return "Notas indisponíveis." }
-        let category = NoteCategory(arguments.categoria)
-        func fits(_ note: Note) -> Bool {
-            !note.isTrashed && (category == nil || note.category == category)
-                && (!arguments.pendentes || (note.category == .tarefa && !note.isCompleted))
-        }
-        let notes: [Note]
-        if SearchTerms.tokens(arguments.consulta).isEmpty {
-            notes = book.notes.values.filter(fits).sorted { $0.modified > $1.modified }
-        } else {
-            notes = await book.find(arguments.consulta, limit: 60).compactMap { book.notes[$0.id] }.filter(fits)
-        }
-        guard !notes.isEmpty else { return "Nenhuma nota encontrada. Diga isso ao usuário." }
-        // As referências ficam para um pedido seguinte ("apaga essas").
-        let listed = notes.prefix(8).map(assistant.describe).joined(separator: "\n")
-        assistant.show(notes.map(\.id))
-        return "Na tela, \(notes.count) nota(s):\n" + listed
     }
 }
 
