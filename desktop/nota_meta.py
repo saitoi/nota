@@ -160,5 +160,13 @@ def toggle(body, number, done=None):
     return body
 
 
+def finish(body, done=True):
+    """Conclusão pedida pelo usuário: concluir marca todas as caixas; reabrir desmarca todas."""
+    pairs, rest = split(body)
+    rest = "\n".join(TASK.sub(lambda m: f"{m.group(1)}- [{'x' if done else ' '}] {m.group(3)}", line)
+                     for line in rest.split("\n"))
+    return complete(join(pairs, rest), done)
+
+
 def complete(body, done=True):
     return update(body, concluida=(get(body, "concluida") or stamp(datetime.now(timezone.utc))) if done else "")

@@ -230,7 +230,7 @@ final class Notebook: ObservableObject {
 
     func setCompleted(_ done: Bool, of id: String) {
         guard let note = notes[id], note.isCompleted != done, !note.deleted else { return }
-        edit(id) { $0.setCompleted(done) }
+        edit(id) { $0.complete(done) }
     }
 
     func toggleTask(_ id: String, line: Int, inTranscript: Bool) {

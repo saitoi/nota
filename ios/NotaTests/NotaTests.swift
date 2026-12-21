@@ -644,12 +644,19 @@ final class NotaTests: XCTestCase {
         XCTAssertTrue(note.isCompleted)
         XCTAssertNotNil(note.meta.completed)
         XCTAssertTrue(note.body.contains("concluida: "))
-        // Desmarcar um item reabre a nota; concluir à mão não mexe nos itens.
+        // Desmarcar um item reabre a nota e mantém os outros marcados.
         note.toggleTask(line: 0, inTranscript: false)
         XCTAssertFalse(note.isCompleted)
-        note.setCompleted(true)
-        XCTAssertTrue(note.isCompleted)
         XCTAssertEqual(SummarizedBody(note.body)?.summary, "- [ ] Pão\n- [x] Leite")
+        // Concluir à mão marca todos os itens; reabrir à mão desmarca todos.
+        note.complete(true)
+        XCTAssertTrue(note.isCompleted)
+        XCTAssertEqual(SummarizedBody(note.body)?.summary, "- [x] Pão\n- [x] Leite")
+        XCTAssertEqual(SummarizedBody(note.body)?.transcript, "- fala com hífen")
+        note.complete(false)
+        XCTAssertFalse(note.isCompleted)
+        XCTAssertEqual(SummarizedBody(note.body)?.summary, "- [ ] Pão\n- [ ] Leite")
+        note.complete(true)
         XCTAssertEqual(NoteMeta.split(note.body).meta.join(NoteMeta.split(note.body).rest), note.body)
         // Em registros, marcar itens não conclui nada.
         var record = Note()

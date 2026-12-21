@@ -44,7 +44,7 @@ TOOLS = [
          "id": {"type": "string"},
          "categoria": {"type": "string", "enum": list(nota_meta.CATEGORIES) + ["nenhuma"]}},
          "required": ["id", "categoria"]}},
-    {"name": "concluir_nota", "description": "Conclui (ou reabre) uma nota de tarefa inteira.",
+    {"name": "concluir_nota", "description": "Conclui (ou reabre) uma nota de tarefa inteira, marcando (ou desmarcando) todos os itens.",
      "inputSchema": {"type": "object", "properties": {
          "id": {"type": "string"}, "concluida": {"type": "boolean", "default": True}}, "required": ["id"]}},
     {"name": "marcar_item",
@@ -108,7 +108,7 @@ def call(store, name, args):
             raise Problem("Restaure a nota ou resolva o conflito antes de alterá-la.", 3)
         pairs, rest = nota_meta.split(note["body"])
         if name == "concluir_nota":
-            body = nota_meta.complete(note["body"], args.get("concluida", True) is not False)
+            body = nota_meta.finish(note["body"], args.get("concluida", True) is not False)
         elif name == "marcar_item":
             try:
                 body = nota_meta.toggle(note["body"], int(args["item"]), args.get("feito", True) is not False)

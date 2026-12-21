@@ -64,7 +64,13 @@ class Commands(Isolated):
         listing = self.call("list", "--offline", raw=True).decode()
         self.assertIn("✓", listing)
         self.call("concluir", note["id"], "--desfazer")
-        self.assertIsNone(nota_meta.get(self.call("show", note["id"])["body"], "concluida"))
+        shown = self.call("show", note["id"])["body"]
+        self.assertIsNone(nota_meta.get(shown, "concluida"))
+        self.assertIn("- [ ] Pão", shown)
+        self.call("concluir", note["id"])
+        shown = self.call("show", note["id"])["body"]
+        self.assertTrue(nota_meta.get(shown, "concluida"))
+        self.assertIn("- [x] Pão", shown)
         other = self.call("new", "--stdin", data="- A\n- B".encode())["id"]
         self.call("categoria", other, "tarefa", raw=True)
         self.assertTrue(self.call("show", other)["body"].endswith("- [ ] A\n- [ ] B"))

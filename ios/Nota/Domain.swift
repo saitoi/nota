@@ -306,6 +306,13 @@ struct Note: Identifiable, Codable {
         set { $0.completed = done ? ($0.completed ?? Date().formatted(.iso8601)) : nil }
     }
 
+    /// Conclusão pedida pelo usuário: concluir marca todos os itens; reabrir desmarca todos.
+    mutating func complete(_ done: Bool) {
+        let (value, rest) = NoteMeta.split(body)
+        body = value.join(MarkdownBlock.setAllTasks(in: rest, done: done))
+        setCompleted(done)
+    }
+
     /// Em notas de tarefa, cada item de lista vira uma caixa de marcar ("- [ ] ").
     /// No texto resumido, só o resumo muda; a transcrição fica como foi dita.
     mutating func convertToTasks() {
@@ -603,6 +610,18 @@ enum MarkdownBlock: Equatable {
     }
 
     /// Alterna "- [ ]" e "- [x]" na linha indicada, sem tocar no resto do texto.
+    /// Marca ou desmarca todas as caixas do texto, sem tocar no resto.
+    static func setAllTasks(in text: String, done: Bool) -> String {
+        text.components(separatedBy: "\n").map { raw -> String in
+            let indent = raw.prefix { $0 == " " || $0 == "\t" }
+            let line = raw.dropFirst(indent.count)
+            guard let marker = ["- ", "* ", "+ "].first(where: { line.hasPrefix($0) }) else { return raw }
+            let rest = line.dropFirst(marker.count)
+            guard rest.hasPrefix("[ ] ") || rest.hasPrefix("[x] ") || rest.hasPrefix("[X] ") else { return raw }
+            return indent + marker + (done ? "[x] " : "[ ] ") + rest.dropFirst(4)
+        }.joined(separator: "\n")
+    }
+
     static func toggleTask(in text: String, line: Int) -> String {
         var lines = text.components(separatedBy: "\n")
         guard lines.indices.contains(line) else { return text }

@@ -78,7 +78,7 @@ def parse(argv):
     sub.add_argument("file", type=Path, metavar="ARQUIVO")
     sub.add_argument("--title", "-t", default="", metavar="TÍTULO")
     sub.add_argument("--nota", "-n", metavar="ID", help="acrescentar o áudio ao fim desta nota")
-    sub = command("concluir", "concluir uma nota de tarefa (ou reabrir com --desfazer)", True)
+    sub = command("concluir", "concluir uma nota de tarefa e marcar todos os itens (--desfazer reabre e desmarca)", True)
     sub.add_argument("--desfazer", action="store_true", help="reabrir a tarefa")
     sub = command("marcar", "marcar ou desmarcar itens de uma nota (números de ‘nota ver’)", True)
     sub.add_argument("itens", nargs="*", type=int, metavar="N", help="número do item; sem número, lista os itens")
@@ -511,7 +511,7 @@ def execute(store, args):
             raise Problem("Restaure a nota ou resolva o conflito antes de alterá-la.", 3)
         body = note["body"]
         if args.cmd == "concluir":
-            body = nota_meta.complete(body, not args.desfazer)
+            body = nota_meta.finish(body, not args.desfazer)
         else:
             try:
                 for number in args.itens:

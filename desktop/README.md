@@ -197,8 +197,8 @@ da nota, então a mudança vai e volta pela sincronização como qualquer ediç�
 ```bash
 nota marcar ID          # lista os itens numerados
 nota marcar ID 1 3      # alterna os itens 1 e 3 (--desmarcar para desmarcar)
-nota concluir ID        # conclui a nota inteira (--desfazer reabre)
+nota concluir ID        # conclui a nota e marca todos os itens (--desfazer reabre e desmarca)
 ```
 
-Marcar o último item pendente conclui a nota; desmarcar um item a reabre. A conclusão fica no cabeçalho
+Marcar o último item pendente conclui a nota; desmarcar um item a reabre e mantém os outros marcados. A conclusão fica no cabeçalho
 como `concluida: <data>`. No MCP: `marcar_item` e `concluir_nota`.
