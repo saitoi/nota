@@ -17,7 +17,8 @@ services:
     security_opt: ["no-new-privileges:true"]
     cap_drop: ["ALL"]
     tmpfs:
-      - /tmp:size=64m,mode=1777
+      # O Waitress guarda aqui o corpo de um envio de áudio enquanto ele chega (até 256 MiB).
+      - /tmp:size=320m,mode=1777
     volumes:
       - /var/lib/nota:/data
     healthcheck:

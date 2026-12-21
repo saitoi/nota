@@ -20,6 +20,10 @@ from wsgiref.simple_server import WSGIRequestHandler, make_server
 from zoneinfo import ZoneInfo
 
 MAX_REQUEST = 8 * 1024 * 1024
+MAX_MEDIA = 256 * 1024 * 1024
+# Áudio e imagens aceitos na pasta de cada nota.
+MEDIA_NAME = re.compile(r'(audio(-[0-9]{1,3})?\.(m4a|wav|mp3|ogg|opus|flac|caf|aac)'
+                        r'|imagens/[A-Za-z0-9_-]{1,64}\.(jpg|jpeg|png|heic|webp))')
 MAX_PAGE = 6 * 1024 * 1024
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS devices(
@@ -141,6 +145,9 @@ class Store:
         self.mirror = self.home / 'notas'
         self.mirror.mkdir(mode=0o700, exist_ok=True)
         self.index = self.mirror / '.indice.json'
+        # Original de cada mídia; as pastas em notas/ recebem links diretos para estes arquivos.
+        self.media = self.home / 'midia'
+        self.media.mkdir(mode=0o700, exist_ok=True)
         with self.transaction() as db:
             if db.execute('PRAGMA user_version').fetchone()[0] not in (0, 1):
                 raise RuntimeError('Esquema incompatível.')
@@ -291,8 +298,81 @@ class Store:
                     parent.rmdir()
             folder.mkdir(mode=0o700, parents=True, exist_ok=True)
             self._write(folder / 'nota.md', self.document(row, pairs, rest, title or 'Sem título', created).encode())
+            self._link_media(ident, folder)
             index[ident] = str(target)
             self._write(self.index, json.dumps(index, ensure_ascii=False, indent=1, sort_keys=True).encode())
+
+    def _link_media(self, ident, folder):
+        source = self.media / ident
+        if not source.is_dir():
+            return
+        for path in sorted(source.rglob('*')):
+            if not path.is_file() or path.name.startswith('.'):
+                continue
+            target = folder / path.relative_to(source)
+            if target.exists() and os.path.samestat(target.stat(), path.stat()):
+                continue
+            target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            temp = target.with_name('.nota-' + target.name)
+            temp.unlink(missing_ok=True)
+            try:
+                os.link(path, temp)
+            except OSError:
+                shutil.copy2(path, temp)
+            os.replace(temp, target)
+
+    def _hashes(self, ident):
+        try:
+            value = json.loads((self.media / ident / '.sha256.json').read_text())
+            return value if isinstance(value, dict) else {}
+        except (OSError, ValueError):
+            return {}
+
+    def media_list(self, ident):
+        folder = self.media / ident
+        hashes = self._hashes(ident)
+        files = []
+        if folder.is_dir():
+            for path in sorted(folder.rglob('*')):
+                if path.is_file() and not path.name.startswith('.'):
+                    name = path.relative_to(folder).as_posix()
+                    files.append({'name': name, 'size': path.stat().st_size, 'sha256': hashes.get(name)})
+        return 200, {'files': files}
+
+    def media_put(self, ident, name, stream, length, expected):
+        """Grava a mídia por inteiro e confere o SHA-256 antes de publicá-la na pasta da nota."""
+        with self.transaction() as db:
+            if latest(db, ident) is None:
+                return 409, {'error': 'unknown_note'}
+        target = self.media / ident / name
+        target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        fd, temp = tempfile.mkstemp(dir=target.parent, prefix='.envio-')
+        try:
+            hasher, remaining = hashlib.sha256(), length
+            with os.fdopen(fd, 'wb') as f:
+                while remaining:
+                    chunk = stream.read(min(remaining, 1 << 20))
+                    if not chunk:
+                        raise ValueError()
+                    hasher.update(chunk)
+                    f.write(chunk)
+                    remaining -= len(chunk)
+                f.flush()
+                os.fsync(f.fileno())
+            if hasher.hexdigest() != expected:
+                return 422, {'error': 'checksum_mismatch'}
+            with self.transaction(True):
+                os.replace(temp, target)
+                hashes = self._hashes(ident)
+                hashes[name] = expected
+                self._write(self.media / ident / '.sha256.json', json.dumps(hashes, indent=1, sort_keys=True).encode())
+        finally:
+            Path(temp).unlink(missing_ok=True)
+        try:
+            self.export_one(ident)
+        except (OSError, sqlite3.Error):
+            print('Falha ao atualizar o espelho. Execute mirror para reconstruí-lo.', file=sys.stderr)
+        return 200, {'name': name, 'size': length, 'sha256': expected}
 
     def rebuild(self):
         with self.transaction() as db:
@@ -375,6 +455,24 @@ class Application:
                 raise ValueError()
             data = json.loads(raw.decode(), object_pairs_hook=unique_fields)
             return self.store.apply(normalize(data))
+        if path.startswith('/v1/media/'):
+            ident, _, name = path[len('/v1/media/'):].partition('/')
+            parsed = uuid.UUID(ident)
+            if parsed.version != 4 or str(parsed) != ident:
+                raise ValueError()
+            if method == 'GET' and not name:
+                return self.store.media_list(ident)
+            if method != 'PUT' or not MEDIA_NAME.fullmatch(name):
+                return 404, {'error': 'not_found'}
+            expected = env.get('HTTP_X_CONTENT_SHA256', '').lower()
+            if not re.fullmatch('[0-9a-f]{64}', expected):
+                return 400, {'error': 'checksum_required'}
+            length = int(env.get('CONTENT_LENGTH') or 0)
+            if length > MAX_MEDIA:
+                return 413, {'error': 'too_large'}
+            if length < 1:
+                return 400, {'error': 'invalid_length'}
+            return self.store.media_put(ident, name, env['wsgi.input'], length, expected)
         if (method, path) == ('GET', '/v1/changes'):
             params = parse_qs(env.get('QUERY_STRING', ''), strict_parsing=True, max_num_fields=2)
             if set(params) - {'limit', 'cursor'} or any(len(x) != 1 for x in params.values()):
@@ -449,7 +547,7 @@ def main():
             except ImportError:
                 parser.error('Instale server/requirements.txt para o modo de produção.')
             serve_wsgi(Application(store), host=args.listen, port=args.port, threads=4,
-                       max_request_body_size=MAX_REQUEST, max_request_header_size=16384,
+                       max_request_body_size=MAX_MEDIA, max_request_header_size=16384,
                        channel_timeout=30, expose_tracebacks=False)
         else:
             if args.listen != '127.0.0.1':

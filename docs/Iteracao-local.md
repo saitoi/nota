@@ -157,3 +157,21 @@ texto, e o projeto foi definido sem envio de áudio) e a versão Android.
 
 Validação: iOS 35 testes (1 pulado), CLI 35, servidor 15. App instalado no iPhone 17; classificação
 no aparelho e sincronização conferidas pela CLI do Mac.
+
+## Envio de áudio e imagens ao VPS (decisão do titular, 21/12/2026)
+
+O titular decidiu enviar a mídia, revertendo a regra inicial de manter o áudio só no aparelho.
+A transcrição e o resumo continuam locais.
+
+- Servidor: `PUT /v1/media/<id>/<nome>` (SHA-256 obrigatório, até 256 MiB) e `GET /v1/media/<id>`.
+  Original em `/var/lib/nota/midia/<id>/`, com links diretos na pasta da nota em `notas/`.
+  Caddy aceita 256 MiB só em `/v1/media/*` (texto continua limitado a 8 MiB).
+- iPhone: depois de sincronizar o texto, junta os trechos num `audio.m4a` (AAC 64 kbps) e envia,
+  além de `imagens/*`. Reenvia só o que mudou (acréscimos por voz geram um novo `audio.m4a`).
+  Não envia no Modo de Dados Reduzido. Ajustes › Enviar áudio e imagens (ligado por padrão).
+- CLI: `nota sync` envia os áudios gravados no Mac (`audio.wav`, `audio-2.m4a`…).
+- Backup diário: além do SQLite, cópia por links diretos de `midia/` (protege contra substituição
+  ou exclusão pelo app; não substitui um backup fora do VPS).
+
+Validação: servidor 17 testes, CLI 35, iOS 36. No iPhone real, os 11 áudios chegaram ao VPS
+(3,2 MB), cada um como `audio.m4a` AAC na pasta da sua nota.

@@ -24,7 +24,7 @@ struct SettingsView: View {
             } header: {
                 Text("Transcrição no aparelho")
             } footer: {
-                Text("A preparação pode baixar recursos da Apple. Gravações ficam no iPhone até você usar Apagar áudio.")
+                Text("A preparação pode baixar recursos da Apple. A transcrição acontece no iPhone; a gravação fica aqui até você usar Apagar áudio.")
             }
 
             Section {
@@ -47,13 +47,15 @@ struct SettingsView: View {
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                 if !book.settings.origin.isEmpty {
+                    Toggle("Enviar áudio e imagens", isOn: Binding(get: { book.settings.uploadsMedia },
+                                                                    set: { book.setSendMedia($0) }))
                     Button("Remover token deste iPhone", role: .destructive) { forget = true }
                         .disabled(book.syncing)
                 }
             } header: {
                 Text("Servidor pessoal")
             } footer: {
-                Text("A origem fica vinculada ao banco. O administrador do VPS poderá ler títulos, textos confirmados, exclusões e histórico. Áudio e sugestões privadas ficam no aparelho.")
+                Text("A origem fica vinculada ao banco. O administrador do VPS poderá ler títulos, textos confirmados, exclusões e histórico. Com o envio de mídia ativo, o áudio (em .m4a) e as imagens vão para a pasta de cada nota no VPS; fora do Modo de Dados Reduzido. A transcrição e o resumo continuam no aparelho.")
             }
 
             if !book.settings.origin.isEmpty || book.syncing {

@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import Security
 
@@ -57,9 +58,16 @@ struct SyncAPI {
         let note: RemoteNote?
     }
 
+    struct MediaFile: Decodable {
+        let name: String
+        let size: Int
+        let sha256: String?
+    }
+
     let origin: String
     private let token: String
     private let session: URLSession
+    private let uploads: URLSession
 
     static func validate(_ value: String) throws -> String {
         let cleaned = value.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -91,9 +99,42 @@ struct SyncAPI {
         config.httpShouldSetCookies = false
         config.requestCachePolicy = .reloadIgnoringLocalCacheData
         session = URLSession(configuration: config, delegate: NoRedirects(), delegateQueue: nil)
+        let media = config.copy() as! URLSessionConfiguration
+        media.timeoutIntervalForRequest = 60
+        media.timeoutIntervalForResource = 1800
+        // No Modo de Dados Reduzido, áudio e imagens esperam outra rede.
+        media.allowsConstrainedNetworkAccess = false
+        uploads = URLSession(configuration: media, delegate: NoRedirects(), delegateQueue: nil)
     }
 
-    func close() { session.invalidateAndCancel() }
+    func close() {
+        session.invalidateAndCancel()
+        uploads.invalidateAndCancel()
+    }
+
+    func media(of id: String) async throws -> [MediaFile] {
+        struct Listing: Decodable { let files: [MediaFile] }
+        let (status, data) = try await request("/v1/media/" + id)
+        guard status == 200 else { throw Notice.invalid }
+        return try JSONDecoder().decode(Listing.self, from: data).files
+    }
+
+    func upload(_ file: URL, as name: String, of id: String, sha256: String) async throws {
+        guard let url = URL(string: origin + "/v1/media/" + id + "/" + name) else { throw Notice.invalid }
+        var request = URLRequest(url: url)
+        request.httpMethod = "PUT"
+        request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
+        request.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
+        request.setValue(sha256, forHTTPHeaderField: "X-Content-SHA256")
+        let (_, response) = try await uploads.upload(for: request, fromFile: file)
+        guard let http = response as? HTTPURLResponse else { throw Notice.invalid }
+        switch http.statusCode {
+        case 200: return
+        case 401, 403: throw Notice("O servidor recusou o token. Atualize-o em Ajustes.")
+        case 413: throw Notice("Um áudio passou do limite do servidor e ficou só no aparelho.")
+        default: throw Notice("O envio do áudio ou das imagens falhou (HTTP \(http.statusCode)). Tentaremos de novo.")
+        }
+    }
 
     private func request(_ path: String, operation: Operation? = nil) async throws -> (Int, Data) {
         guard let url = URL(string: origin + path) else { throw Notice.invalid }
@@ -158,5 +199,83 @@ enum Synchronizer {
         }
         try db.configure { $0.lastSuccess = Date() }
         refresh()
+        if db.settings.uploadsMedia {
+            try await MediaSync.run(db, api: api, refresh: refresh)
+        }
+    }
+}
+
+/// Envio do áudio (juntado num único audio.m4a) e das imagens para a pasta de cada nota no VPS.
+/// Só reenvia o que mudou desde o último envio; o texto já foi sincronizado antes.
+@MainActor
+enum MediaSync {
+    struct Item {
+        let name: String
+        let signature: String
+        /// Trechos de áudio a juntar, ou o arquivo pronto (imagem).
+        let clips: [URL]
+        let file: URL?
+    }
+
+    nonisolated static func items(in folder: URL) -> [Item] {
+        var items = [Item]()
+        let manager = FileManager.default
+        if let clips = try? Clips.readable(in: folder).files, !clips.isEmpty {
+            let signature = clips.map { url in
+                let size = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+                return url.lastPathComponent + ":" + String(size)
+            }.joined(separator: ",")
+            items.append(Item(name: "audio.m4a", signature: digest(Data(signature.utf8)), clips: clips, file: nil))
+        }
+        let images = folder.appendingPathComponent("imagens", isDirectory: true)
+        let names = (try? manager.contentsOfDirectory(atPath: images.path)) ?? []
+        for name in names.sorted() where name.range(of: #"^[A-Za-z0-9_-]{1,64}\.(jpg|jpeg|png|heic|webp)$"#,
+                                                     options: .regularExpression) != nil {
+            let url = images.appendingPathComponent(name)
+            let size = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+            items.append(Item(name: "imagens/" + name, signature: String(size), clips: [], file: url))
+        }
+        return items
+    }
+
+    nonisolated static func digest(_ data: Data) -> String {
+        SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+    }
+
+    nonisolated static func digest(file: URL) throws -> String {
+        let handle = try FileHandle(forReadingFrom: file)
+        defer { try? handle.close() }
+        var hasher = SHA256()
+        while let chunk = try handle.read(upToCount: 1 << 20), !chunk.isEmpty { hasher.update(data: chunk) }
+        return hasher.finalize().map { String(format: "%02x", $0) }.joined()
+    }
+
+    static func run(_ db: Ledger, api: SyncAPI, refresh: () -> Void) async throws {
+        for id in Array(db.notes.keys).sorted() {
+            try Task.checkCancellation()
+            guard let note = db.notes[id], note.rev > 0, note.conflict == nil,
+                  note.voice?.state != .recording, note.voice?.state != .processing else { continue }
+            let folder = db.audioDirectory(id)
+            let pending = await Task.detached { items(in: folder) }.value
+                .filter { note.media?[$0.name] != $0.signature }
+            guard !pending.isEmpty else { continue }
+            for item in pending {
+                try Task.checkCancellation()
+                let scratch = FileManager.default.temporaryDirectory.appendingPathComponent("envio-\(newID()).m4a")
+                defer { try? FileManager.default.removeItem(at: scratch) }
+                let (file, sha) = try await Task.detached(priority: .utility) { () throws -> (URL, String) in
+                    if let file = item.file { return (file, try digest(file: file)) }
+                    try Clips.compress(item.clips, to: scratch)
+                    return (scratch, try digest(file: scratch))
+                }.value
+                try await api.upload(file, as: item.name, of: id, sha256: sha)
+                try db.update(id) { current in
+                    var sent = current.media ?? [:]
+                    sent[item.name] = item.signature
+                    current.media = sent
+                }
+                refresh()
+            }
+        }
     }
 }

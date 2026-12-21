@@ -274,6 +274,8 @@ struct Note: Identifiable, Codable {
     var voice: Voice?
     var review: Review?
     var summary: NoteSummary?
+    /// Mídia já enviada ao VPS: nome no servidor → assinatura do arquivo local enviado.
+    var media: [String: String]?
     var sending: Operation?
     var pending: Operation?
     var conflict: RemoteNote?
@@ -468,6 +470,9 @@ struct Preferences: Codable {
     var automaticReview = false
     var cursor = 0
     var lastSuccess: Date?
+    /// Enviar áudio e imagens para a pasta de cada nota no VPS (padrão: sim).
+    var sendMedia: Bool?
+    var uploadsMedia: Bool { sendMedia ?? true }
 }
 
 /// Blocos de Markdown que a nota renderiza. O texto continua sendo Markdown comum.

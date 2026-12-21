@@ -1,8 +1,14 @@
 
 # Nota: sincronização pessoal de notas (contêiner em /opt/nota).
 notas.example.com {
-	request_body {
+	# Texto das notas: 8 MiB. Áudio e imagens (/v1/media/): até 256 MiB.
+	@midia path /v1/media/*
+	@api not path /v1/media/*
+	request_body @api {
 		max_size 8MiB
+	}
+	request_body @midia {
+		max_size 256MiB
 	}
 	reverse_proxy 127.0.0.1:8787
 }

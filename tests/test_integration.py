@@ -53,6 +53,22 @@ class EndToEnd(Integration):
         self.install()
         self.assertEqual(self.cmd('mac','search','falada')[0]['id'], op['id'])
 
+    def test_cli_sends_local_audio_to_note_folder(self):
+        note = self.cmd('mac', 'new', '--stdin', stdin='Nota com áudio do Mac')
+        audio = self.root/'mac'/'audio'
+        audio.mkdir(parents=True, exist_ok=True)
+        (audio/(note['id']+'.wav')).write_bytes(b'RIFF-1')
+        (audio/(note['id']+'-1700000000.m4a')).write_bytes(b'acrescimo')
+        first = self.cmd('mac', 'sync')
+        folder = self.store.mirror_path(note['id'])
+        self.assertEqual((folder/'audio.wav').read_bytes(), b'RIFF-1')
+        self.assertEqual((folder/'audio-2.m4a').read_bytes(), b'acrescimo')
+        # Nada muda, nada é reenviado.
+        self.assertNotIn('mediaError', first)
+        self.assertEqual(first['media'], 2)
+        out = self.cmd('mac', 'sync', raw=True)
+        self.assertNotIn('Áudios enviados', out)
+
     def test_offline_delete_and_restore(self):
         item=self.cmd('mac','new','--title','Teste',stdin='Rascunho A')
         ident=item['id']

@@ -168,6 +168,11 @@ final class Notebook: ObservableObject {
         return success
     }
 
+    func setSendMedia(_ value: Bool) {
+        perform { db in try db.configure { $0.sendMedia = value } }
+        if value { sync() }
+    }
+
     func forgetToken() {
         guard !syncing else { return }
         perform { db in

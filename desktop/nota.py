@@ -294,6 +294,10 @@ def report(store, args, stats=None):
     if args.cmd != "config":
         if stats:
             print(f"Operações enviadas {stats['sent']} · Revisões lidas {stats['received']}")
+            if stats.get("media"):
+                print(f"Áudios enviados ao VPS {stats['media']}")
+            if stats.get("mediaError"):
+                print("Áudio não enviado:", stats["mediaError"], "Tentaremos na próxima sincronização.")
         print(f"Notas {data['active']} · Lixeira {data['trash']} · "
               f"Pendências {data['pending']} · Conflitos {data['conflicts']}")
         print("Última sincronização completa", data["lastSync"] or "ainda não realizada")

@@ -178,6 +178,69 @@ class Client:
         return status, result
 
 
+    def upload(self, ident, name, path, digest):
+        """PUT de um arquivo de mídia, transmitido do disco, com o SHA-256 conferido pelo servidor."""
+        host = self.url.hostname
+        if self.tls:
+            conn = http.client.HTTPSConnection(host, self.url.port, timeout=120, context=self.tls)
+        else:
+            conn = http.client.HTTPConnection("127.0.0.1" if host == "localhost" else host,
+                                              self.url.port, timeout=120)
+        headers = {"Accept": "application/json", "Authorization": "Bearer " + self.token,
+                   "Content-Type": "application/octet-stream", "X-Content-SHA256": digest,
+                   "Content-Length": str(path.stat().st_size)}
+        with closing(conn), path.open("rb") as body:
+            conn.request("PUT", f"/v1/media/{ident}/{name}", body=body, headers=headers)
+            with conn.getresponse() as response:
+                response.read(65536)
+                if response.status in (401, 403):
+                    raise Problem("Acesso negado. Verifique o token deste dispositivo.", 4)
+                if response.status != 200:
+                    raise Problem(f"O envio do áudio falhou (HTTP {response.status}).", 4)
+
+
+MEDIA_SUFFIXES = (".m4a", ".wav", ".mp3", ".ogg", ".opus", ".flac", ".caf", ".aac")
+
+
+def media_names(paths):
+    """Nomes no servidor para os áudios locais de uma nota: audio.wav, audio-2.m4a, …"""
+    names, index = [], 0
+    for path in paths:
+        suffix = path.suffix.lower()
+        if suffix not in MEDIA_SUFFIXES:
+            continue
+        index += 1
+        names.append(("audio" + ("" if index == 1 else f"-{index}") + suffix, path))
+    return names
+
+
+def push_media(store, client):
+    """Envia os áudios gravados neste computador para a pasta da nota no VPS. Devolve quantos."""
+    import hashlib
+    from nota_quick import audio_files
+    sent = 0
+    for note in list(store.listing()) + list(store.listing(True)):
+        if note["rev"] < 1 or note["conflictOf"]:
+            continue
+        key = "media." + note["id"]
+        done = json.loads(store.get(key) or "{}")
+        for name, path in media_names(audio_files(note["id"])):
+            info = path.stat()
+            signature = f"{path.name}:{info.st_size}:{int(info.st_mtime)}"
+            if done.get(name) == signature:
+                continue
+            hasher = hashlib.sha256()
+            with path.open("rb") as file:
+                for chunk in iter(lambda: file.read(1 << 20), b""):
+                    hasher.update(chunk)
+            client.upload(note["id"], name, path, hasher.hexdigest())
+            done[name] = signature
+            with store.write():
+                store.set(key, json.dumps(done))
+            sent += 1
+    return sent
+
+
 def validate_note(raw):
     try:
         identifier = uuid.UUID(raw["id"])
@@ -242,7 +305,15 @@ def synchronize(store, client):
         if store.apply_page(start, validated, cursor, more):
             received += len(notes)
             if not more:
-                return dict(sent=sent, received=received)
+                result = dict(sent=sent, received=received)
+                # Áudio só nas sincronizações explícitas; a oportunista é curta demais para arquivos.
+                if isinstance(getattr(client, "timeout", None), (int, float)) and client.timeout >= 10 \
+                        and store.get("media", "1") == "1":
+                    try:
+                        result["media"] = push_media(store, client)
+                    except (Problem, OSError) as exc:
+                        result["mediaError"] = str(exc) or "Falha no envio do áudio."
+                return result
 
 
 def run_sync(timeout):

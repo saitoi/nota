@@ -5,4 +5,7 @@ After=docker.service
 [Service]
 Type=oneshot
 ExecStart=/bin/sh -c 'mkdir -p /var/lib/nota/backups && chown 10001:10001 /var/lib/nota/backups && /usr/bin/docker exec nota python /app/nota_server.py backup /data/backups/nota-$(date -u +%%Y%%m%%dT%%H%%M%%SZ).sqlite3'
+# Mídia: cópia por links diretos (sem ocupar espaço extra); protege contra substituição ou exclusão pelo app.
+ExecStart=/bin/sh -c 'if [ -d /var/lib/nota/midia ]; then cp -al /var/lib/nota/midia /var/lib/nota/backups/midia-$(date -u +%%Y%%m%%dT%%H%%M%%SZ); fi'
 ExecStart=/usr/bin/find /var/lib/nota/backups -maxdepth 1 -type f -name nota-*.sqlite3 -mtime +30 -delete
+ExecStart=/usr/bin/find /var/lib/nota/backups -maxdepth 1 -type d -name midia-* -mtime +30 -exec rm -rf {} +

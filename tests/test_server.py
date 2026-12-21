@@ -170,3 +170,45 @@ class ServerTests(Integration):
         self.assertEqual(loaded.apply(other)[0], 200)
         # Mesmo título no mesmo minuto: a segunda pasta ganha o início do id.
         self.assertNotEqual(loaded.mirror_path(other['id']), loaded.mirror_path(op['id']))
+
+
+class MediaTests(Integration):
+    def put(self, ident, name, data, digest=None, token=None):
+        import hashlib
+        headers = {'Authorization': 'Bearer ' + (token or self.token), 'Content-Type': 'application/octet-stream',
+                   'X-Content-SHA256': digest or hashlib.sha256(data).hexdigest()}
+        req = urllib.request.Request(f'{self.url}/v1/media/{ident}/{name}', data=data, headers=headers, method='PUT')
+        try:
+            res = urllib.request.urlopen(req, timeout=5)
+        except urllib.error.HTTPError as ex:
+            res = ex
+        with res:
+            return res.status, json.load(res)
+
+    def test_media_lands_in_note_folder_and_follows_it(self):
+        op = operation()
+        self.assertEqual(self.put(op['id'], 'audio.m4a', b'som'), (409, {'error': 'unknown_note'}))
+        self.send(op)
+        status, reply = self.put(op['id'], 'audio.m4a', b'som')
+        self.assertEqual(status, 200)
+        self.assertEqual(self.put(op['id'], 'imagens/abc123.jpg', b'foto')[0], 200)
+        self.assertEqual(self.put(op['id'], 'audio.m4a', b'som', digest='0' * 64), (422, {'error': 'checksum_mismatch'}))
+        self.assertEqual(self.put(op['id'], '../fora.m4a', b'x')[0], 404)
+        self.assertEqual(self.put(op['id'], 'nota.md', b'x')[0], 404)
+        self.assertEqual(self.put(op['id'], 'audio.m4a', b'x', token='x' * 43)[0], 401)
+        folder = self.store.mirror_path(op['id'])
+        self.assertEqual((folder / 'audio.m4a').read_bytes(), b'som')
+        self.assertEqual((folder / 'imagens' / 'abc123.jpg').read_bytes(), b'foto')
+        listing = self.request(f"/v1/media/{op['id']}")[1]['files']
+        self.assertEqual([f['name'] for f in listing], ['audio.m4a', 'imagens/abc123.jpg'])
+        self.assertEqual(listing[0]['sha256'], reply['sha256'])
+        # Áudio regravado substitui o anterior; a pasta acompanha a exclusão e a reconstrução.
+        self.assertEqual(self.put(op['id'], 'audio.m4a', b'som maior')[0], 200)
+        self.assertEqual((folder / 'audio.m4a').read_bytes(), b'som maior')
+        self.send(operation(id=op['id'], base=1, deleted=True))
+        trashed = self.store.mirror_path(op['id'])
+        self.assertEqual((trashed / 'audio.m4a').read_bytes(), b'som maior')
+        import shutil
+        shutil.rmtree(self.store.mirror)
+        Store(self.store.home).rebuild()
+        self.assertEqual((self.store.mirror_path(op['id']) / 'imagens' / 'abc123.jpg').read_bytes(), b'foto')

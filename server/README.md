@@ -43,7 +43,7 @@ Revogar impede novas requisições autenticadas. Os dados já baixados permanece
 
 ## Pasta Markdown e histórico
 
-No contêiner, o volume contém `/data/nota.sqlite3` e o arquivo navegável `/data/notas/AAAA-MM/<AAAA-MM-DD HHhMM - Título>/nota.md`, com as excluídas em `/data/notas/lixeira/`. Cada `nota.md` tem um cabeçalho YAML (título, categoria, linha-resumo, criação, modificação e id). O fuso dos nomes de pasta vem de `NOTA_TZ`. Cada revisão aceita fica no banco, e as exclusões permanecem no histórico, inclusive seu texto. Ao renomear ou excluir uma nota, a pasta inteira é movida, levando junto o que houver além do `nota.md`. Alterações diretas no `nota.md` são sobrescritas. O arquivo é regenerado ao iniciar o serviço, ou sob demanda com `mirror`.
+No contêiner, o volume contém `/data/nota.sqlite3` e o arquivo navegável `/data/notas/AAAA-MM/<AAAA-MM-DD HHhMM - Título>/nota.md`, com as excluídas em `/data/notas/lixeira/`. Cada `nota.md` tem um cabeçalho YAML (título, categoria, linha-resumo, criação, modificação e id). O fuso dos nomes de pasta vem de `NOTA_TZ`. Cada revisão aceita fica no banco, e as exclusões permanecem no histórico, inclusive seu texto. Ao renomear ou excluir uma nota, a pasta inteira é movida, levando junto o que houver além do `nota.md`. Alterações diretas no `nota.md` são sobrescritas. O arquivo é regenerado ao iniciar o serviço, ou sob demanda com `mirror`. Áudio e imagens chegam por `PUT /v1/media/<id>/<nome>` (nomes `audio*.m4a|wav|…` e `imagens/*.jpg|png|…`, até 256 MiB, com o cabeçalho `X-Content-SHA256` conferido antes de gravar). O original fica em `/data/midia/<id>/` e a pasta da nota recebe links diretos. `GET /v1/media/<id>` lista o que já está no servidor.
 
 ```sh
 umask 077

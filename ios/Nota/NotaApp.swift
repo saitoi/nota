@@ -150,7 +150,7 @@ struct Home: View {
             }
             Button("Agora não", role: .cancel) {}
         } message: {
-            Text("O áudio fica no aparelho. Você pode continuar escrevendo pelo teclado.")
+            Text("A transcrição acontece no aparelho. Você pode continuar escrevendo pelo teclado.")
         }
         .alert("Nota", isPresented: Binding(get: { book.alert != nil }, set: { if !$0 { book.alert = nil } })) {
             Button("OK", role: .cancel) { book.alert = nil }

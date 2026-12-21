@@ -598,4 +598,34 @@ final class NotaTests: XCTestCase {
         let header = try FileHandle(forReadingFrom: zip).readData(ofLength: 2)
         XCTAssertEqual(header, Data("PK".utf8))
     }
+
+    func testMediaItemsChangeSignatureOnlyWhenFilesChange() throws {
+        let root = try folder()
+        let db = try Ledger(root: root)
+        let id = try db.create(voice: true).id
+        let main = db.audioDirectory(id)
+        try FileManager.default.createDirectory(at: main.appendingPathComponent("imagens"), withIntermediateDirectories: true)
+        let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 16_000, channels: 1))
+        func tone(_ url: URL) throws {
+            let file = try AVAudioFile(forWriting: url, settings: format.settings)
+            let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 8_000))
+            buffer.frameLength = 8_000
+            for index in 0..<8_000 { buffer.floatChannelData![0][index] = sin(Float(index) * 0.1) * 0.3 }
+            try file.write(from: buffer)
+        }
+        try tone(main.appendingPathComponent("parte-00000000.caf"))
+        try Data("jpg".utf8).write(to: main.appendingPathComponent("imagens/abc12345.jpg"))
+        try Data("x".utf8).write(to: main.appendingPathComponent("imagens/../imagens/nota.txt"))
+        let first = MediaSync.items(in: main)
+        XCTAssertEqual(first.map(\.name), ["audio.m4a", "imagens/abc12345.jpg"])
+        XCTAssertEqual(MediaSync.items(in: main).map(\.signature), first.map(\.signature))
+        try tone(main.appendingPathComponent("parte-00000001.caf"))
+        XCTAssertNotEqual(MediaSync.items(in: main)[0].signature, first[0].signature)
+        let sample = main.appendingPathComponent("imagens/abc12345.jpg")
+        XCTAssertEqual(try MediaSync.digest(file: sample), MediaSync.digest(Data("jpg".utf8)))
+        XCTAssertEqual(MediaSync.digest(Data()), "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855")
+        // Notas antigas, sem o campo, continuam abrindo.
+        XCTAssertNil(try Ledger(root: root).notes[id]?.media)
+        XCTAssertTrue(Preferences().uploadsMedia)
+    }
 }

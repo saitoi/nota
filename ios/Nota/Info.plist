@@ -34,7 +34,7 @@
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Conecte-se ao seu servidor pessoal de notas na rede local.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Grave notas de voz. O áudio fica apenas neste iPhone.</string>
+	<string>Grave notas de voz. A transcrição acontece neste iPhone; o áudio pode ser guardado no seu servidor.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
 	<string>Use o reconhecimento no aparelho para transcrever suas notas em português do Brasil.</string>
 	<key>UIApplicationSceneManifest</key>
