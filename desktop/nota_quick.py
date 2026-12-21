@@ -159,6 +159,8 @@ def summarize(store, note_id, quiet=False):
         # A categoria escolhida pela pessoa prevalece; a linha-resumo acompanha o novo resumo.
         body = nota_meta.update(body, created=nota_meta.stamp(nota_meta.created(current)),
                                 categoria=pairs.get("categoria") or category, linha=line or pairs.get("linha"))
+        if nota_meta.get(body, "categoria") == "tarefa":
+            body = nota_meta.convert_tasks(body)
         return store._save(dict(current, title=current["title"].strip() or title, body=body), "local", True)
 
 

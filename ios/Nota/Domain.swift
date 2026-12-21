@@ -110,6 +110,8 @@ struct NoteMeta: Equatable {
     var line: String?
     /// Momento da criação em ISO 8601, para que a data real acompanhe a nota entre aparelhos.
     var created: String?
+    /// Momento em que a tarefa foi concluída como um todo (ISO 8601); ausente quando pendente.
+    var completed: String?
     /// Linhas desconhecidas são preservadas como estão.
     var extra = [String]()
 
@@ -128,7 +130,7 @@ struct NoteMeta: Equatable {
         return text.isEmpty ? nil : text
     }
 
-    var isEmpty: Bool { category == nil && line == nil && created == nil && extra.isEmpty }
+    var isEmpty: Bool { category == nil && line == nil && created == nil && completed == nil && extra.isEmpty }
     var kind: NoteCategory? { category.flatMap { NoteCategory(rawValue: $0.lowercased()) } }
 
     static func split(_ body: String) -> (meta: NoteMeta, rest: String) {
@@ -151,6 +153,7 @@ struct NoteMeta: Equatable {
             case "categoria": meta.category = clean(value)
             case "linha": meta.line = clean(value)
             case "criada": meta.created = clean(value)
+            case "concluida": meta.completed = clean(value)
             default: meta.extra.append(line)
             }
         }
@@ -165,6 +168,7 @@ struct NoteMeta: Equatable {
         if let category { lines.append("categoria: " + category) }
         if let line { lines.append("linha: " + line) }
         if let created { lines.append("criada: " + created) }
+        if let completed { lines.append("concluida: " + completed) }
         lines += extra
         return "---\n" + lines.joined(separator: "\n") + "\n---\n\n" + rest
     }
@@ -294,6 +298,47 @@ struct Note: Identifiable, Codable {
     /// Corpo sem o cabeçalho YAML.
     var content: String { NoteMeta.split(body).rest }
     var category: NoteCategory? { meta.kind }
+    /// Nota de tarefa marcada como concluída por inteiro.
+    var isCompleted: Bool { meta.completed != nil }
+
+    /// Conclui ou reabre a nota inteira, sem mexer nos itens.
+    mutating func setCompleted(_ done: Bool) {
+        set { $0.completed = done ? ($0.completed ?? Date().formatted(.iso8601)) : nil }
+    }
+
+    /// Em notas de tarefa, cada item de lista vira uma caixa de marcar ("- [ ] ").
+    /// No texto resumido, só o resumo muda; a transcrição fica como foi dita.
+    mutating func convertToTasks() {
+        if var parts = SummarizedBody(body) {
+            parts.summary = MarkdownBlock.tasksFromBullets(parts.summary)
+            body = parts.markdown
+        } else {
+            let (value, rest) = NoteMeta.split(body)
+            body = value.join(MarkdownBlock.tasksFromBullets(rest))
+        }
+    }
+
+    /// Marca ou desmarca um item. Marcar o último pendente conclui a nota; desmarcar um item a reabre.
+    mutating func toggleTask(line: Int, inTranscript: Bool) {
+        var before = ""
+        var after = ""
+        if var parts = SummarizedBody(body) {
+            before = inTranscript ? parts.transcript : parts.summary
+            after = MarkdownBlock.toggleTask(in: before, line: line)
+            if inTranscript { parts.transcript = after } else { parts.summary = after }
+            body = parts.markdown
+        } else {
+            let (value, rest) = NoteMeta.split(body)
+            before = rest
+            after = MarkdownBlock.toggleTask(in: rest, line: line)
+            body = value.join(after)
+        }
+        guard category == .tarefa, after != before else { return }
+        let tasks = MarkdownBlock.parse(SummarizedBody(body).map { $0.summary + "\n" + $0.transcript } ?? content)
+            .compactMap { block -> Bool? in if case .task(_, let done, _, _) = block { return done } else { return nil } }
+        guard !tasks.isEmpty else { return }
+        if tasks.allSatisfy({ $0 }) { setCompleted(true) } else if isCompleted { setCompleted(false) }
+    }
     /// Data da nota na lista: a criação registrada no cabeçalho ou, sem ela, a criação local.
     var date: Date { meta.date ?? created }
     /// Linha que resume a nota na lista: a síntese gerada ou, sem ela, a primeira linha útil.
@@ -377,6 +422,7 @@ struct Note: Identifiable, Codable {
         meta.line = proposal.meta.line ?? meta.line
         meta.created = meta.created ?? created.formatted(.iso8601)
         body = SummarizedBody(summary: proposal.text, transcript: proposal.source, meta: meta).markdown
+        if meta.kind == .tarefa { convertToTasks() }
         summary = nil
         changed()
     }
@@ -472,6 +518,8 @@ struct Preferences: Codable {
     var lastSuccess: Date?
     /// Enviar áudio e imagens para a pasta de cada nota no VPS (padrão: sim).
     var sendMedia: Bool?
+    /// Itens das notas de tarefa já convertidos em caixas de marcar (migração única).
+    var tasksConverted: Bool?
     var uploadsMedia: Bool { sendMedia ?? true }
 }
 
@@ -537,6 +585,21 @@ enum MarkdownBlock: Equatable {
         while blocks.last == .space { blocks.removeLast() }
         while blocks.first == .space { blocks.removeFirst() }
         return blocks
+    }
+
+    /// Itens de lista ("- ", "* ", "+ ", "• ") viram tarefas "- [ ] "; tarefas e o resto ficam como estão.
+    static func tasksFromBullets(_ text: String) -> String {
+        text.components(separatedBy: "\n").map { raw -> String in
+            let indent = raw.prefix { $0 == " " || $0 == "\t" }
+            let line = raw.dropFirst(indent.count)
+            guard let marker = ["- ", "* ", "+ ", "• "].first(where: { line.hasPrefix($0) }) else { return raw }
+            let rest = line.dropFirst(marker.count)
+            let lower = rest.lowercased()
+            if lower.hasPrefix("[ ] ") || lower.hasPrefix("[x] ") || rest.trimmingCharacters(in: .whitespaces).isEmpty {
+                return raw
+            }
+            return indent + "- [ ] " + rest
+        }.joined(separator: "\n")
     }
 
     /// Alterna "- [ ]" e "- [x]" na linha indicada, sem tocar no resto do texto.

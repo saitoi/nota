@@ -30,7 +30,45 @@ class Meta(unittest.TestCase):
         self.assertEqual(nota_meta.bullets("A\n- B"), "- A\n- B")
 
 
+class Tasks(unittest.TestCase):
+    def test_convert_toggle_and_complete(self):
+        body = ("---\ncategoria: tarefa\n---\n\n## Resumo\n\n- Pão\n* Leite\n- [x] Ovos\n\n"
+                "## Transcrição\n\n- dito com hífen")
+        body = nota_meta.convert_tasks(body)
+        self.assertEqual(nota_meta.parts(body)[0], "- [ ] Pão\n- [ ] Leite\n- [x] Ovos")
+        self.assertEqual(nota_meta.parts(body)[1], "- dito com hífen")
+        self.assertEqual(nota_meta.convert_tasks(body), body)
+        body = nota_meta.toggle(body, 1)
+        self.assertIsNone(nota_meta.get(body, "concluida"))
+        body = nota_meta.toggle(body, 2, True)
+        self.assertTrue(nota_meta.get(body, "concluida"))
+        self.assertEqual([d for d, _ in nota_meta.tasks(body)], [True, True, True])
+        body = nota_meta.toggle(body, 3, False)
+        self.assertIsNone(nota_meta.get(body, "concluida"))
+        with self.assertRaises(IndexError):
+            nota_meta.toggle(body, 9)
+        # Registros: marcar não conclui.
+        self.assertIsNone(nota_meta.get(nota_meta.toggle("- [ ] Só", 1), "concluida"))
+        done = nota_meta.complete(body)
+        self.assertEqual(nota_meta.complete(done), done)
+        self.assertIsNone(nota_meta.get(nota_meta.complete(done, False), "concluida"))
+
+
 class Commands(Isolated):
+    def test_complete_and_mark_commands(self):
+        note = self.call("new", "--stdin", data=BODY.encode())
+        self.call("marcar", note["id"], "1")
+        shown = self.call("show", note["id"])
+        self.assertTrue(nota_meta.get(shown["body"], "concluida"))
+        self.assertIn("- [x] Pão", shown["body"])
+        listing = self.call("list", "--offline", raw=True).decode()
+        self.assertIn("✓", listing)
+        self.call("concluir", note["id"], "--desfazer")
+        self.assertIsNone(nota_meta.get(self.call("show", note["id"])["body"], "concluida"))
+        other = self.call("new", "--stdin", data="- A\n- B".encode())["id"]
+        self.call("categoria", other, "tarefa", raw=True)
+        self.assertTrue(self.call("show", other)["body"].endswith("- [ ] A\n- [ ] B"))
+
     def test_category_list_export_and_order(self):
         old = self.call("new", "--stdin", data=BODY.encode())
         new = self.call("new", "Ideia solta para depois")

@@ -145,9 +145,27 @@ struct Editor: View {
         return ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 notices(note)
-                TextField("Título", text: value(\.title), axis: .vertical)
-                    .font(.title2.weight(.bold))
-                    .disabled(note.deleted)
+                HStack(alignment: .firstTextBaseline, spacing: 10) {
+                    if note.category == .tarefa {
+                        Button {
+                            withAnimation(.snappy) { book.setCompleted(!note.isCompleted, of: id) }
+                        } label: {
+                            Image(systemName: note.isCompleted ? "checkmark.circle.fill" : "circle")
+                                .font(.title2)
+                                .foregroundStyle(note.isCompleted ? Color.accentColor : Color.secondary)
+                                .contentTransition(.symbolEffect(.replace))
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(note.deleted)
+                        .sensoryFeedback(.success, trigger: note.isCompleted) { _, done in done }
+                        .accessibilityLabel(note.isCompleted ? "Tarefa concluída" : "Concluir tarefa")
+                    }
+                    TextField("Título", text: value(\.title), axis: .vertical)
+                        .font(.title2.weight(.bold))
+                        .strikethrough(note.isCompleted)
+                        .foregroundStyle(note.isCompleted ? .secondary : .primary)
+                        .disabled(note.deleted)
+                }
                 if summarized {
                     Text(showTranscript ? "Transcrição" : "Resumo")
                         .font(.caption.weight(.semibold))
@@ -174,8 +192,9 @@ struct Editor: View {
                     } else {
                         MarkdownView(text: text(note).wrappedValue, base: book.ledger?.audioDirectory(id)) { line in
                             guard !note.deleted else { return }
-                            let binding = text(note)
-                            binding.wrappedValue = MarkdownBlock.toggleTask(in: binding.wrappedValue, line: line)
+                            withAnimation(.snappy) {
+                                book.toggleTask(id, line: line, inTranscript: SummarizedBody(note.body) != nil && showTranscript)
+                            }
                         }
                         .frame(maxWidth: .infinity, minHeight: 240, alignment: .topLeading)
                         .contentShape(Rectangle())
@@ -372,6 +391,12 @@ struct Editor: View {
                         ForEach(NoteCategory.allCases) { category in
                             Label(category.label, systemImage: category.symbol).tag(NoteCategory?.some(category))
                         }
+                    }
+                }
+                if note.category == .tarefa {
+                    Button(note.isCompleted ? "Reabrir tarefa" : "Concluir tarefa",
+                           systemImage: note.isCompleted ? "circle" : "checkmark.circle") {
+                        withAnimation(.snappy) { book.setCompleted(!note.isCompleted, of: id) }
                     }
                 }
                 Button("Adicionar imagem", systemImage: "photo") { choosingPhoto = true }

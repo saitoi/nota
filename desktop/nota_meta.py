@@ -10,6 +10,7 @@ Fica no corpo da nota, então viaja pelo protocolo v1 sem mudanças.
 """
 
 from datetime import datetime, timezone
+import re
 
 CATEGORIES = ("tarefa", "registro")
 HEAD = "## Resumo\n\n"
@@ -40,8 +41,8 @@ def join(pairs, rest):
     pairs = [(k, " ".join(str(v).split())) for k, v in pairs if v]
     if not pairs:
         return rest
-    order = {"categoria": 0, "linha": 1, "criada": 2}
-    pairs.sort(key=lambda item: order.get(item[0], 3))
+    order = {"categoria": 0, "linha": 1, "criada": 2, "concluida": 3}
+    pairs.sort(key=lambda item: order.get(item[0], 4))
     return "---\n" + "\n".join(f"{k}: {v}" for k, v in pairs) + "\n---\n\n" + rest
 
 
@@ -101,3 +102,63 @@ def bullets(text):
         if value:
             lines.append(value if value.startswith(("- ", "* ")) else "- " + value)
     return "\n".join(lines)
+
+
+TASK = re.compile(r"^(\s*)[-*+] \[([ xX])\] (.*)$")
+BULLET = re.compile(r"^(\s*)(?:[-*+]|•) (?!\[[ xX]\] )(.*\S.*)$")
+
+
+def tasks_from_bullets(text):
+    """Itens de lista viram caixas de marcar ("- [ ] "); tarefas e o resto ficam como estão."""
+    return "\n".join(BULLET.sub(r"\1- [ ] \2", line) for line in text.split("\n"))
+
+
+def convert_tasks(body):
+    """Em notas de tarefa, só o resumo (ou o texto, sem resumo) ganha caixas; a transcrição fica como foi dita."""
+    pairs, rest = split(body)
+    found = parts(body)
+    if found:
+        rest = HEAD + tasks_from_bullets(found[0]) + DIVIDER + found[1]
+    else:
+        rest = tasks_from_bullets(rest)
+    return join(pairs, rest)
+
+
+def tasks(body):
+    """[(feito, texto)] das caixas de marcar, na ordem do texto exibido (resumo, depois transcrição)."""
+    found = []
+    for line in content(body).split("\n"):
+        match = TASK.match(line)
+        if match:
+            found.append((match.group(2) != " ", match.group(3)))
+    return found
+
+
+def toggle(body, number, done=None):
+    """Marca, desmarca ou alterna a caixa de número `number` (a partir de 1).
+    Em notas de tarefa, marcar a última pendente conclui a nota; desmarcar uma a reabre."""
+    pairs, rest = split(body)
+    lines, seen = rest.split("\n"), 0
+    for index, line in enumerate(lines):
+        match = TASK.match(line)
+        if not match:
+            continue
+        seen += 1
+        if seen == number:
+            value = (match.group(2) == " ") if done is None else done
+            lines[index] = f"{match.group(1)}- [{'x' if value else ' '}] {match.group(3)}"
+            break
+    else:
+        raise IndexError(number)
+    body = join(pairs, "\n".join(lines))
+    if get(body, "categoria") == "tarefa":
+        states = [state for state, _ in tasks(body)]
+        if states and all(states):
+            body = complete(body, True)
+        elif get(body, "concluida"):
+            body = complete(body, False)
+    return body
+
+
+def complete(body, done=True):
+    return update(body, concluida=(get(body, "concluida") or stamp(datetime.now(timezone.utc))) if done else "")

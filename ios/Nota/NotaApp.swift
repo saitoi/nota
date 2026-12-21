@@ -237,9 +237,12 @@ struct Home: View {
             NavigationLink(value: Screen.edit(note.id)) { noteRow(note) }
                 .navigationLinkIndicatorVisibility(.hidden)
                 .id(note.id)
-                .swipeActions(edge: .leading, allowsFullSwipe: true) { trashButton(note) }
+                .swipeActions(edge: .leading, allowsFullSwipe: true) {
+                    if note.category == .tarefa { completeButton(note) } else { trashButton(note) }
+                }
                 .swipeActions(edge: .trailing, allowsFullSwipe: true) { trashButton(note) }
                 .contextMenu {
+                    if note.category == .tarefa { completeButton(note) }
                     Button("Selecionar", systemImage: "checkmark.circle") {
                         withAnimation(.snappy) { selection = [note.id] }
                     }
@@ -248,6 +251,16 @@ struct Home: View {
                     trashButton(note)
                 }
         }
+    }
+
+    private func completeButton(_ note: Note) -> some View {
+        Button {
+            withAnimation(.snappy) { book.setCompleted(!note.isCompleted, of: note.id) }
+        } label: {
+            Label(note.isCompleted ? "Reabrir" : "Concluir",
+                  systemImage: note.isCompleted ? "arrow.uturn.backward" : "checkmark")
+        }
+        .tint(.green)
     }
 
     private func categoryPicker(_ note: Note) -> some View {
@@ -480,10 +493,14 @@ private struct NoteRow: View {
             } else {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Text(verbatim: note.heading).font(.headline).lineLimit(1)
+                        .strikethrough(note.isCompleted)
+                        .foregroundStyle(note.isCompleted ? .secondary : .primary)
                     Spacer(minLength: 4)
                     if note.category == .tarefa {
-                        Image(systemName: "checklist").font(.caption).foregroundStyle(.secondary)
-                            .accessibilityLabel("Tarefa")
+                        Image(systemName: note.isCompleted ? "checkmark.circle.fill" : "checklist")
+                            .font(.caption)
+                            .foregroundStyle(note.isCompleted ? Color.green : Color.secondary)
+                            .accessibilityLabel(note.isCompleted ? "Tarefa concluída" : "Tarefa")
                     }
                     if let time {
                         Text(time).font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)

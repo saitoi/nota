@@ -628,4 +628,44 @@ final class NotaTests: XCTestCase {
         XCTAssertNil(try Ledger(root: root).notes[id]?.media)
         XCTAssertTrue(Preferences().uploadsMedia)
     }
+
+    func testTaskNotesUseCheckboxesAndCompleteWhenAllItemsAreDone() {
+        XCTAssertEqual(MarkdownBlock.tasksFromBullets("- Pão\n  * Leite\n- [x] Ovos\nTexto\n- "),
+                       "- [ ] Pão\n  - [ ] Leite\n- [x] Ovos\nTexto\n- ")
+        var note = Note()
+        note.body = SummarizedBody(summary: "- Pão\n- Leite", transcript: "- fala com hífen").markdown
+        note.set { $0.category = "tarefa" }
+        note.convertToTasks()
+        XCTAssertEqual(SummarizedBody(note.body)?.summary, "- [ ] Pão\n- [ ] Leite")
+        XCTAssertEqual(SummarizedBody(note.body)?.transcript, "- fala com hífen")
+        note.toggleTask(line: 0, inTranscript: false)
+        XCTAssertFalse(note.isCompleted)
+        note.toggleTask(line: 1, inTranscript: false)
+        XCTAssertTrue(note.isCompleted)
+        XCTAssertNotNil(note.meta.completed)
+        XCTAssertTrue(note.body.contains("concluida: "))
+        // Desmarcar um item reabre a nota; concluir à mão não mexe nos itens.
+        note.toggleTask(line: 0, inTranscript: false)
+        XCTAssertFalse(note.isCompleted)
+        note.setCompleted(true)
+        XCTAssertTrue(note.isCompleted)
+        XCTAssertEqual(SummarizedBody(note.body)?.summary, "- [ ] Pão\n- [x] Leite")
+        XCTAssertEqual(NoteMeta.split(note.body).meta.join(NoteMeta.split(note.body).rest), note.body)
+        // Em registros, marcar itens não conclui nada.
+        var record = Note()
+        record.body = "- [ ] Item"
+        record.toggleTask(line: 0, inTranscript: false)
+        XCTAssertEqual(record.body, "- [x] Item")
+        XCTAssertFalse(record.isCompleted)
+    }
+
+    func testTaskSummaryArrivesAsCheckboxes() throws {
+        var note = Note()
+        note.body = "Comprar pão e leite."
+        note.changed()
+        let proposal = NoteSummary(source: note.summarySource, version: note.version, title: "Compras",
+                                   text: "- Pão\n- Leite", line: "Compras", category: "tarefa")
+        try note.apply(summary: proposal)
+        XCTAssertEqual(SummarizedBody(note.body)?.summary, "- [ ] Pão\n- [ ] Leite")
+    }
 }

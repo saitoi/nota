@@ -44,6 +44,15 @@ TOOLS = [
          "id": {"type": "string"},
          "categoria": {"type": "string", "enum": list(nota_meta.CATEGORIES) + ["nenhuma"]}},
          "required": ["id", "categoria"]}},
+    {"name": "concluir_nota", "description": "Conclui (ou reabre) uma nota de tarefa inteira.",
+     "inputSchema": {"type": "object", "properties": {
+         "id": {"type": "string"}, "concluida": {"type": "boolean", "default": True}}, "required": ["id"]}},
+    {"name": "marcar_item",
+     "description": "Marca ou desmarca uma caixa '- [ ]' da nota pelo número (ver 'tarefas' em ler_nota). "
+                    "Marcar a última pendente conclui a nota de tarefa.",
+     "inputSchema": {"type": "object", "properties": {
+         "id": {"type": "string"}, "item": {"type": "integer", "minimum": 1},
+         "feito": {"type": "boolean", "default": True}}, "required": ["id", "item"]}},
     {"name": "sincronizar", "description": "Envia as alterações locais ao VPS e recebe as novas.",
      "inputSchema": {"type": "object", "properties": {}}},
 ]
@@ -54,6 +63,7 @@ def brief(note):
             "criada": nota_meta.stamp(nota_meta.created(note)),
             "categoria": nota_meta.get(note["body"], "categoria"),
             "linha": nota_meta.get(note["body"], "linha"),
+            "concluida": bool(nota_meta.get(note["body"], "concluida")),
             "pendente": note["pending"]}
 
 
@@ -78,7 +88,8 @@ def call(store, name, args):
         return [brief(n) for n in store.listing(query=str(args["consulta"]))][:50]
     if name == "ler_nota":
         note = store.find(str(args["id"]))
-        return dict(brief(note), markdown=note["body"], excluida=note["deleted"])
+        return dict(brief(note), markdown=note["body"], excluida=note["deleted"],
+                    tarefas=[{"n": i, "feito": d, "texto": t} for i, (d, t) in enumerate(nota_meta.tasks(note["body"]), 1)])
     if name == "criar_nota":
         body = str(args["texto"])
         if args.get("categoria"):
@@ -86,15 +97,24 @@ def call(store, name, args):
                 raise Problem("Categoria inválida.", 2)
             body = nota_meta.update(body, created=nota_meta.stamp(datetime.now(timezone.utc)),
                                     categoria=args["categoria"])
+            if args["categoria"] == "tarefa":
+                body = nota_meta.convert_tasks(body)
         note = store.new(str(args.get("titulo") or ""), body)
         sync_quietly()
         return brief(store.find(note["id"]))
-    if name in ("acrescentar_nota", "definir_categoria"):
+    if name in ("acrescentar_nota", "definir_categoria", "concluir_nota", "marcar_item"):
         note = store.find(str(args["id"]))
         if note["deleted"] or note["conflictOf"]:
             raise Problem("Restaure a nota ou resolva o conflito antes de alterá-la.", 3)
         pairs, rest = nota_meta.split(note["body"])
-        if name == "acrescentar_nota":
+        if name == "concluir_nota":
+            body = nota_meta.complete(note["body"], args.get("concluida", True) is not False)
+        elif name == "marcar_item":
+            try:
+                body = nota_meta.toggle(note["body"], int(args["item"]), args.get("feito", True) is not False)
+            except IndexError:
+                raise Problem("Item inexistente. Veja 'tarefas' em ler_nota.", 2) from None
+        elif name == "acrescentar_nota":
             text = str(args["texto"]).strip()
             found = nota_meta.parts(note["body"])
             if found:
@@ -110,6 +130,8 @@ def call(store, name, args):
             if value and value not in nota_meta.CATEGORIES:
                 raise Problem("Categoria inválida.", 2)
             body = nota_meta.update(note["body"], created=nota_meta.stamp(nota_meta.created(note)), categoria=value)
+            if value == "tarefa":
+                body = nota_meta.convert_tasks(body)
         saved, conflict = store.change(note, note["title"], body, False)
         if conflict:
             raise Problem("A nota mudou durante a operação. Versões preservadas em conflitos.", 3)

@@ -78,6 +78,11 @@ def parse(argv):
     sub.add_argument("file", type=Path, metavar="ARQUIVO")
     sub.add_argument("--title", "-t", default="", metavar="TÍTULO")
     sub.add_argument("--nota", "-n", metavar="ID", help="acrescentar o áudio ao fim desta nota")
+    sub = command("concluir", "concluir uma nota de tarefa (ou reabrir com --desfazer)", True)
+    sub.add_argument("--desfazer", action="store_true", help="reabrir a tarefa")
+    sub = command("marcar", "marcar ou desmarcar itens de uma nota (números de ‘nota ver’)", True)
+    sub.add_argument("itens", nargs="*", type=int, metavar="N", help="número do item; sem número, lista os itens")
+    sub.add_argument("--desmarcar", action="store_true", help="desmarcar em vez de alternar")
     sub = command("categoria", "definir a categoria de uma nota", True)
     sub.add_argument("valor", choices=["tarefa", "registro", "nenhuma"], metavar="tarefa|registro|nenhuma")
     sub = command("exportar", "exportar notas num ZIP: uma pasta por nota com nota.md e o áudio")
@@ -335,7 +340,8 @@ def display_list(store, args):
     for note in rows:
         found = True
         state = "!" if note["conflictOf"] else "*" if note["pending"] else " "
-        mark = "☐" if nota_meta.get(note["body"], "categoria") == "tarefa" else " "
+        mark = (("✓" if nota_meta.get(note["body"], "concluida") else "☐")
+                if nota_meta.get(note["body"], "categoria") == "tarefa" else " ")
         moment = nota_meta.created(note).astimezone().strftime("%d/%m %H:%M")
         print(f"{note['id'][:8]} {state}{mark} {moment}  " + safe(note["displayTitle"]))
         line = nota_meta.get(note["body"], "linha")
@@ -491,10 +497,39 @@ def execute(store, args):
             raise Problem("Restaure a nota ou resolva o conflito antes de alterá-la.", 3)
         value = "" if args.valor == "nenhuma" else args.valor
         body = nota_meta.update(note["body"], created=nota_meta.stamp(nota_meta.created(note)), categoria=value)
+        if value == "tarefa":
+            body = nota_meta.convert_tasks(body)
         if body != note["body"]:
             store.change(note, note["title"], body, False)
             opportunistic(store, args)
         print(safe(note["displayTitle"]), "·", args.valor.capitalize())
+        return
+    if args.cmd in ("concluir", "marcar"):
+        import nota_meta
+        note = store.find(args.id)
+        if note["deleted"] or note["conflictOf"]:
+            raise Problem("Restaure a nota ou resolva o conflito antes de alterá-la.", 3)
+        body = note["body"]
+        if args.cmd == "concluir":
+            body = nota_meta.complete(body, not args.desfazer)
+        else:
+            try:
+                for number in args.itens:
+                    body = nota_meta.toggle(body, number, False if args.desmarcar else None)
+            except IndexError as exc:
+                raise Problem(f"Item {exc.args[0]} não existe. Veja os números com ‘nota marcar ID’.", 2) from None
+        if body != note["body"]:
+            store.change(note, note["title"], body, False)
+            opportunistic(store, args)
+        note = store.find(note["id"])
+        if args.json:
+            output(dict(note, tarefas=[{"n": i, "feito": d, "texto": t}
+                                       for i, (d, t) in enumerate(nota_meta.tasks(note["body"]), 1)]))
+            return
+        done = bool(nota_meta.get(note["body"], "concluida"))
+        print(safe(note["displayTitle"]), "· Concluída" if done else "· Pendente")
+        for index, (state, text) in enumerate(nota_meta.tasks(note["body"]), 1):
+            print(f"{index:>3}. [{'x' if state else ' '}] {safe(text)}")
         return
     if args.cmd == "exportar":
         import nota_export

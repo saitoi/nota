@@ -186,6 +186,7 @@ final class Notebook: ObservableObject {
         #if DEBUG
         provision()
         #endif
+        convertExistingTasks()
         sync()
         classifyPending()
     }
@@ -213,6 +214,7 @@ final class Notebook: ObservableObject {
                         existing.category = existing.category ?? meta.category
                         existing.line = existing.line ?? meta.line
                     }
+                    if value.category == .tarefa { value.convertToTasks() }
                 }
             }
         }
@@ -220,7 +222,31 @@ final class Notebook: ObservableObject {
 
     func setCategory(_ category: NoteCategory?, of id: String) {
         guard notes[id]?.category != category else { return }
-        edit(id) { $0.set { $0.category = category?.rawValue } }
+        edit(id) { note in
+            note.set { $0.category = category?.rawValue }
+            if category == .tarefa { note.convertToTasks() }
+        }
+    }
+
+    func setCompleted(_ done: Bool, of id: String) {
+        guard let note = notes[id], note.isCompleted != done, !note.deleted else { return }
+        edit(id) { $0.setCompleted(done) }
+    }
+
+    func toggleTask(_ id: String, line: Int, inTranscript: Bool) {
+        guard let note = notes[id], !note.deleted else { return }
+        edit(id, archive: false) { $0.toggleTask(line: line, inTranscript: inTranscript) }
+    }
+
+    /// Uma vez por aparelho: notas de tarefa já existentes ganham caixas de marcar nos itens.
+    private func convertExistingTasks() {
+        guard settings.tasksConverted != true else { return }
+        for note in notes.values where note.category == .tarefa && !note.deleted && note.conflict == nil {
+            var copy = note
+            copy.convertToTasks()
+            if copy.body != note.body { edit(note.id) { $0.convertToTasks() } }
+        }
+        perform { db in try db.configure { $0.tasksConverted = true } }
     }
 
     #if DEBUG
