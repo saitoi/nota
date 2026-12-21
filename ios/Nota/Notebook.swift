@@ -49,7 +49,7 @@ final class Notebook: ObservableObject {
             let root = testing ? FileManager.default.temporaryDirectory.appendingPathComponent(newID()) :
                 base.appendingPathComponent("Nota", isDirectory: true)
             let database = try Ledger(root: root)
-            try database.recover()
+            let retry = try database.recover()
             #if DEBUG
             if testing, ProcessInfo.processInfo.environment["NOTA_TEST_SEED"] == "1" {
                 let examples = [("Ideia de teste", 0, 9), ("Reunião fictícia", 0, 12),
@@ -60,7 +60,10 @@ final class Notebook: ObservableObject {
                     let identifier = try database.create().id
                     try database.update(identifier) {
                         $0.title = title
-                        $0.body = "Conteúdo fictício para conferir a lista de notas."
+                        $0.body = title == "Reunião fictícia"
+                            ? SummarizedBody(summary: "Resumo fictício: decidir a pauta até sexta.",
+                                             transcript: "Transcrição fictícia completa da reunião, com detalhes da pauta.").markdown
+                            : "Conteúdo fictício para conferir a lista de notas."
                         $0.changed()
                         if let day = calendar.date(byAdding: .day, value: -daysAgo, to: Date()),
                            let timestamp = calendar.date(bySettingHour: hour, minute: 25, second: 0, of: day) {
@@ -71,6 +74,7 @@ final class Notebook: ObservableObject {
             }
             #endif
             ledger = database
+            for id in retry { transcribe(id) }
         } catch {
             alert = (error as? Notice)?.message ?? "Não foi possível abrir o banco local. Desbloqueie o iPhone e confira o espaço livre."
         }
@@ -153,7 +157,7 @@ final class Notebook: ObservableObject {
 
     func background() {
         active = false
-        if recordingID != nil { stop(interruption: "O app saiu da tela. Os trechos concluídos estão no aparelho.") }
+        // Com o modo de áudio em segundo plano, a gravação continua com a tela bloqueada.
         if settings.enabled, syncing || notes.values.contains(where: { $0.hasChanges }) {
             if backgroundID == .invalid {
                 backgroundID = UIApplication.shared.beginBackgroundTask(withName: "Concluir sincronização") { [weak self] in
@@ -264,17 +268,19 @@ final class Notebook: ObservableObject {
         recorder?.stop()
         recorder = nil
         recordingID = nil
-        if cancel || interruption != nil {
+        if cancel {
             perform { db in
                 try db.update(id) {
                     $0.voice?.state = .interrupted
-                    $0.voice?.issue = interruption ?? "Gravação cancelada. Você pode tentar transcrever os trechos salvos."
-                    $0.deleted = cancel
+                    $0.voice?.issue = "Gravação cancelada. Você pode tentar transcrever os trechos salvos."
+                    $0.deleted = true
                     $0.changed()
                 }
             }
-            if let interruption { alert = interruption }
         } else {
+            // Uma interrupção (ligação, fone desconectado) encerra a captura, mas o que foi
+            // gravado até ali continua válido: transcreve em vez de exigir um toque extra.
+            if let interruption { alert = interruption + " A parte gravada será transcrita." }
             transcribe(id)
         }
     }
@@ -287,9 +293,13 @@ final class Notebook: ObservableObject {
             try db.update(id) {
                 $0.voice?.state = .processing
                 $0.voice?.issue = nil
+                let attempts = $0.voice?.attempts ?? 0
+                $0.voice?.attempts = attempts + 1
             }
         }) else { return }
+        let grant = BackgroundGrant("Transcrever nota")
         Task {
+            defer { grant.end() }
             do {
                 let transcription = try await LocalSpeech.transcribe(ledger.audioDirectory(id))
                 try ledger.update(id) { note in
@@ -344,8 +354,12 @@ final class Notebook: ObservableObject {
               !summarizing.contains(id) else { return }
         summarizing.insert(id)
         summaryIssues[id] = nil
+        let grant = BackgroundGrant("Resumir nota")
         Task {
-            defer { summarizing.remove(id) }
+            defer {
+                summarizing.remove(id)
+                grant.end()
+            }
             do {
                 let summary = try await Summarizer.suggest(note)
                 perform { db in
@@ -376,5 +390,23 @@ final class Notebook: ObservableObject {
                 $0.voice?.issue = nil
             }
         }
+    }
+}
+
+/// Pede ao iOS alguns segundos extras para concluir um trabalho local se o app sair da tela.
+@MainActor
+final class BackgroundGrant {
+    private var id = UIBackgroundTaskIdentifier.invalid
+
+    init(_ name: String) {
+        id = UIApplication.shared.beginBackgroundTask(withName: name) { [weak self] in
+            MainActor.assumeIsolated { self?.end() }
+        }
+    }
+
+    func end() {
+        guard id != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(id)
+        id = .invalid
     }
 }

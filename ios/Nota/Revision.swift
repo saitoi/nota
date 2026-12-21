@@ -30,6 +30,9 @@ enum Summarizer {
         guard !title.isEmpty, !text.isEmpty, title.utf8.count <= 1024 else {
             throw Notice("O modelo não concluiu um resumo válido. O original foi preservado.")
         }
+        guard !SummaryCheck.inventsNumbers(source: note.body, summary: title + " " + text) else {
+            throw Notice("O resumo trouxe números que não estão na nota. Gere de novo ou resuma manualmente.")
+        }
         return NoteSummary(source: note.body, version: note.version, title: title, text: text)
     }
 }

@@ -128,7 +128,7 @@ struct SyncAPI {
     }
 
     func pull(from cursor: Int) async throws -> ChangePage {
-        let (status, data) = try await request("/v1/changes?cursor=\(cursor)&limit=5")
+        let (status, data) = try await request("/v1/changes?cursor=\(cursor)&limit=100")
         guard status == 200 else {
             throw Notice("O servidor recusou o cursor. Verifique a restauração do histórico antes de continuar.")
         }

@@ -296,4 +296,52 @@ final class NotaTests: XCTestCase {
         XCTAssertEqual(try AVAudioFile(forReading: result).length, 4800)
         XCTAssertEqual(try Clips.files(in: root).count, 3)
     }
+
+    func testSummarizedBodySplitsAndRecomposesWithoutLoss() throws {
+        let markdown = NoteSummary(source: "Fala completa.\n\nSegundo parágrafo.", version: 1,
+                                   title: "T", text: "Resumo curto.").markdown
+        var parts = try XCTUnwrap(SummarizedBody(markdown))
+        XCTAssertEqual(parts.summary, "Resumo curto.")
+        XCTAssertEqual(parts.transcript, "Fala completa.\n\nSegundo parágrafo.")
+        XCTAssertEqual(parts.markdown, markdown)
+        parts.summary = "Resumo editado."
+        XCTAssertEqual(SummarizedBody(parts.markdown)?.transcript, "Fala completa.\n\nSegundo parágrafo.")
+        XCTAssertNil(SummarizedBody("Texto comum sem resumo."))
+        XCTAssertNil(SummarizedBody("## Resumo\n\nSem a seção de transcrição."))
+    }
+
+    func testSummaryWithInventedNumbersIsDetected() {
+        let source = "Não pagar os R$ 1.500 antes de sexta. Perguntar à Ana se o host é o kvm02."
+        XCTAssertFalse(SummaryCheck.inventsNumbers(source: source, summary: "Não pagar R$ 1500 antes de sexta; host kvm02."))
+        XCTAssertTrue(SummaryCheck.inventsNumbers(source: source, summary: "Pagar R$ 2.000 na sexta."))
+        XCTAssertTrue(SummaryCheck.inventsNumbers(source: source, summary: "Até 20/12."))
+    }
+
+    func testWhisperBatchCutsAtQuietPointAndSkipsSilence() {
+        let rate = WhisperBatch.rate
+        var samples = (0..<(rate * 34)).map { index in Float(sin(Double(index) * 0.05) * 0.3) }
+        let quiet = rate * 27
+        for index in quiet..<(quiet + rate / 2) { samples[index] = 0 }
+        let cut = WhisperBatch.cut(samples)
+        XCTAssertTrue((quiet...(quiet + rate / 2)).contains(cut), "corte em \(cut)")
+        XCTAssertEqual(WhisperBatch.cut(Array(samples.prefix(rate * 10))), rate * 10)
+        XCTAssertTrue(WhisperBatch.silent(ArraySlice(repeating: 0.0005, count: rate)))
+        XCTAssertFalse(WhisperBatch.silent(samples[0..<rate]))
+        XCTAssertEqual(WhisperBatch.clean(" Primeira frase.\n Legendas pela comunidade Amara.org\n  Segunda   frase."),
+                       "Primeira frase.\nSegunda frase.")
+    }
+
+    func testInterruptedTranscriptionIsRetriedAtMostTwice() throws {
+        let root = try folder()
+        let db = try Ledger(root: root)
+        let id = try db.create(voice: true).id
+        try db.update(id) { $0.voice?.state = .processing; $0.voice?.attempts = 1 }
+        XCTAssertEqual(try Ledger(root: root).recover(), [id])
+        let again = try Ledger(root: root)
+        try again.update(id) { $0.voice?.state = .processing; $0.voice?.attempts = 2 }
+        XCTAssertEqual(try Ledger(root: root).recover(), [])
+        let recording = try Ledger(root: root)
+        let capture = try recording.create(voice: true).id
+        XCTAssertFalse(try Ledger(root: root).recover().contains(capture))
+    }
 }

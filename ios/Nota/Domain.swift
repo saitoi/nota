@@ -66,7 +66,47 @@ struct NoteSummary: Codable, Equatable {
     let title: String
     let text: String
 
-    var markdown: String { "## Resumo\n\n" + text + "\n\n## Transcrição\n\n" + source }
+    var markdown: String { SummarizedBody(summary: text, transcript: source).markdown }
+}
+
+/// Corpo de uma nota com resumo aceito: "## Resumo" seguido de "## Transcrição".
+/// O formato continua sendo Markdown comum, compatível com a CLI e o protocolo v1.
+struct SummarizedBody: Equatable {
+    private static let head = "## Resumo\n\n"
+    private static let divider = "\n\n## Transcrição\n\n"
+    var summary: String
+    var transcript: String
+
+    init(summary: String, transcript: String) {
+        self.summary = summary
+        self.transcript = transcript
+    }
+
+    init?(_ body: String) {
+        guard body.hasPrefix(Self.head) else { return nil }
+        let rest = body.dropFirst(Self.head.count)
+        guard let range = rest.range(of: Self.divider) else { return nil }
+        summary = String(rest[..<range.lowerBound])
+        transcript = String(rest[range.upperBound...])
+    }
+
+    var markdown: String { Self.head + summary + Self.divider + transcript }
+}
+
+enum SummaryCheck {
+    /// Números sem separadores, para que "1.500" e "1500" coincidam.
+    static func numbers(_ text: String) -> Set<String> {
+        guard let expression = try? NSRegularExpression(pattern: #"\d+(?:[.,]\d+)*"#) else { return [] }
+        let source = text as NSString
+        return Set(expression.matches(in: text, range: NSRange(location: 0, length: source.length)).map {
+            source.substring(with: $0.range).filter { $0 != "." && $0 != "," }
+        })
+    }
+
+    /// Números presentes no resumo e ausentes da nota indicam valor, data ou prazo inventado.
+    static func inventsNumbers(source: String, summary: String) -> Bool {
+        !numbers(summary).isSubset(of: numbers(source))
+    }
 }
 
 struct NoteDay: Identifiable {
@@ -97,6 +137,8 @@ struct Voice: Codable {
     var confirmed = false
     var original: String?
     var issue: String?
+    /// Tentativas de transcrição iniciadas; limita a retomada automática após uma interrupção.
+    var attempts: Int?
 }
 
 struct Snapshot: Codable, Identifiable {

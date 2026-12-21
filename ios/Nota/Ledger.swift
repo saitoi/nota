@@ -115,14 +115,22 @@ final class Ledger {
 
     func audioDirectory(_ id: String) -> URL { root.appendingPathComponent(id, isDirectory: true) }
 
-    func recover() throws {
-        for id in Array(notes.keys) {
-            guard let state = notes[id]?.voice?.state, state == .recording || state == .processing else { continue }
+    /// Marca capturas e transcrições interrompidas. Devolve as notas cuja transcrição
+    /// pode ser retomada automaticamente (no máximo duas tentativas, para evitar repetir uma falha).
+    @discardableResult
+    func recover() throws -> [String] {
+        var retry = [String]()
+        for id in Array(notes.keys).sorted() {
+            guard let voice = notes[id]?.voice, voice.state == .recording || voice.state == .processing else { continue }
+            if voice.state == .processing, voice.original == nil, (voice.attempts ?? 0) < 2, notes[id]?.deleted == false {
+                retry.append(id)
+            }
             try update(id) { note in
                 note.voice?.state = .interrupted
                 note.voice?.issue = "Processo interrompido. Confira os trechos disponíveis e tente transcrever novamente."
             }
         }
+        return retry
     }
 
     private func write(_ note: Note) throws {

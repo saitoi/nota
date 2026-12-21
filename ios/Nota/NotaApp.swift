@@ -141,7 +141,8 @@ struct Home: View {
                 Section {
                     ForEach(day.notes) { note in
                         NavigationLink(value: Screen.edit(note.id)) {
-                            NoteRow(note: note, reviewing: book.reviewing.contains(note.id))
+                            NoteRow(note: note, reviewing: book.reviewing.contains(note.id),
+                                    summarizing: book.summarizing.contains(note.id))
                         }
                     }
                 } header: {
@@ -217,17 +218,21 @@ struct Home: View {
 private struct NoteRow: View {
     let note: Note
     let reviewing: Bool
+    let summarizing: Bool
 
     private var state: String? {
         if note.conflict != nil { return "Conflito para comparar" }
-        if reviewing { return "Revisando" }
-        if note.review != nil { return "Revisão disponível" }
         switch note.voice?.state {
         case .recording: return "Gravando"
         case .processing: return "Transcrevendo"
         case .failed, .interrupted: return "Confira a gravação"
-        default: return note.unconfirmed ? "Aguardando confirmação" : nil
+        default: break
         }
+        if summarizing { return "Resumindo" }
+        if reviewing { return "Revisando" }
+        if note.summary != nil { return "Resumo para conferir" }
+        if note.review != nil { return "Revisão disponível" }
+        return note.unconfirmed ? "Aguardando confirmação" : nil
     }
 
     var body: some View {
@@ -250,7 +255,7 @@ private struct TrashView: View {
     var body: some View {
         List(book.notes.values.filter { $0.isTrashed }.sorted { $0.modified > $1.modified }) { note in
             NavigationLink(value: Screen.edit(note.id)) {
-                NoteRow(note: note, reviewing: false)
+                NoteRow(note: note, reviewing: false, summarizing: false)
             }
         }
         .navigationTitle("Excluídas")

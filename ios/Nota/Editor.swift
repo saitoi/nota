@@ -40,6 +40,7 @@ struct Editor: View {
     @State private var confirm: Confirm?
     @State private var export = false
     @State private var firstEdit = true
+    @State private var showTranscript = false
     @FocusState private var focus: Bool
 
     private func value(_ field: WritableKeyPath<Note, String>) -> Binding<String> {
@@ -47,6 +48,29 @@ struct Editor: View {
             book.setField(field, in: id, to: newValue, archive: firstEdit)
             firstEdit = false
         })
+    }
+
+    /// Edita só o resumo ou só a transcrição de uma nota resumida, recompondo o Markdown.
+    private func part(transcript: Bool) -> Binding<String> {
+        Binding(get: {
+            guard let parts = SummarizedBody(book.notes[id]?.body ?? "") else { return "" }
+            return transcript ? parts.transcript : parts.summary
+        }, set: { newValue in
+            guard var parts = SummarizedBody(book.notes[id]?.body ?? "") else { return }
+            if transcript { parts.transcript = newValue } else { parts.summary = newValue }
+            book.setField(\.body, in: id, to: parts.markdown, archive: firstEdit)
+            firstEdit = false
+        })
+    }
+
+    private func bodyEditor(_ text: Binding<String>, label: String, deleted: Bool) -> some View {
+        TextEditor(text: text)
+            .accessibilityLabel(label)
+            .focused($focus)
+            .disabled(deleted)
+            .scrollDisabled(true)
+            .frame(minHeight: 260)
+            .padding(.horizontal, -4)
     }
 
     var body: some View {
@@ -146,13 +170,18 @@ struct Editor: View {
                 if let issue = book.summaryIssues[id] {
                     Text(issue).font(.footnote).foregroundStyle(.secondary)
                 }
-                TextEditor(text: value(\.body))
-                    .accessibilityLabel("Texto da nota")
-                    .focused($focus)
-                    .disabled(note.deleted)
-                    .scrollDisabled(true)
-                    .frame(minHeight: 260)
-                    .padding(.horizontal, -4)
+                if SummarizedBody(note.body) != nil {
+                    Picker("Conteúdo", selection: $showTranscript) {
+                        Text("Resumo").tag(false)
+                        Text("Transcrição").tag(true)
+                    }
+                    .pickerStyle(.segmented)
+                    bodyEditor(part(transcript: showTranscript),
+                               label: showTranscript ? "Transcrição" : "Resumo", deleted: note.deleted)
+                        .id(showTranscript)
+                } else {
+                    bodyEditor(value(\.body), label: "Texto da nota", deleted: note.deleted)
+                }
             }
             .padding(.horizontal, 20)
             .padding(.vertical, 12)

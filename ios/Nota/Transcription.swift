@@ -1,5 +1,66 @@
 import AVFoundation
 import Speech
+
+/// Divisão do áudio em lotes para o Whisper, sem depender do modelo.
+enum WhisperBatch {
+    static let rate = 16_000
+    static let limit = rate * 30
+    private static let window = rate / 10
+
+    /// Ponto de corte com menor energia nos últimos 5 s antes do limite,
+    /// para não partir uma palavra ao meio entre dois lotes.
+    static func cut(_ samples: [Float], limit: Int = limit) -> Int {
+        guard samples.count > limit else { return samples.count }
+        let start = max(0, limit - rate * 5)
+        var best = limit
+        var lowest = Float.greatestFiniteMagnitude
+        var position = start
+        while position + window <= limit {
+            let energy = rms(samples, position, position + window)
+            if energy < lowest {
+                lowest = energy
+                best = position + window / 2
+            }
+            position += window / 2
+        }
+        return best
+    }
+
+    static func rms(_ samples: [Float], _ start: Int, _ end: Int) -> Float {
+        guard end > start else { return 0 }
+        var sum: Float = 0
+        for index in start..<end { sum += samples[index] * samples[index] }
+        return (sum / Float(end - start)).squareRoot()
+    }
+
+    /// Lote praticamente silencioso: o Whisper tende a inventar frases nesses casos.
+    static func silent(_ samples: ArraySlice<Float>) -> Bool {
+        guard !samples.isEmpty else { return true }
+        var peak: Float = 0
+        var sum: Float = 0
+        for value in samples {
+            peak = max(peak, abs(value))
+            sum += value * value
+        }
+        return peak < 0.01 || (sum / Float(samples.count)).squareRoot() < 0.0015
+    }
+
+    /// Frases que o Whisper costuma produzir sobre ruído ou silêncio em português.
+    private static let phantoms = ["legendas pela comunidade amara.org", "legendado pela comunidade amara.org",
+                                   "obrigado por assistir", "inscreva-se no canal"]
+
+    static func clean(_ text: String) -> String {
+        var lines = [String]()
+        for raw in text.split(whereSeparator: { $0.isNewline }) {
+            let line = raw.split(whereSeparator: { $0 == " " || $0 == "\t" }).joined(separator: " ")
+            let key = line.lowercased().trimmingCharacters(in: .punctuationCharacters.union(.whitespaces))
+            if key.isEmpty || phantoms.contains(key) { continue }
+            lines.append(line)
+        }
+        return lines.joined(separator: "\n")
+    }
+}
+
 #if canImport(whisper)
 import whisper
 
@@ -19,8 +80,11 @@ private actor EmbeddedWhisper {
         let clips = try Clips.readable(in: folder)
         var samples = [Float]()
         var transcript = ""
-        func recognize() throws {
-            guard !samples.isEmpty else { return }
+        var first = true
+        func recognize(_ count: Int) throws {
+            guard count > 0 else { return }
+            defer { samples.removeFirst(count) }
+            if WhisperBatch.silent(samples[..<count]) { return }
             try Task.checkCancellation()
             var parameters = whisper_full_default_params(WHISPER_SAMPLING_GREEDY)
             parameters.print_realtime = false
@@ -28,21 +92,30 @@ private actor EmbeddedWhisper {
             parameters.print_timestamps = false
             parameters.print_special = false
             parameters.translate = false
+            parameters.suppress_nst = true
+            // Mantém o texto do lote anterior como contexto, para frases cortadas entre lotes.
+            parameters.no_context = false
             parameters.n_threads = Int32(max(1, min(4, ProcessInfo.processInfo.processorCount - 2)))
+            // O prompt inicial orienta pontuação e grafia do português do Brasil.
+            let prompt = first ? "Nota pessoal ditada em português do Brasil, com pontuação." : ""
+            first = false
             let status = "pt".withCString { language in
-                parameters.language = language
-                return samples.withUnsafeBufferPointer { buffer in
-                    whisper_full(context, parameters, buffer.baseAddress, Int32(buffer.count))
+                prompt.withCString { initial in
+                    parameters.language = language
+                    parameters.initial_prompt = prompt.isEmpty ? nil : initial
+                    return samples.withUnsafeBufferPointer { buffer in
+                        whisper_full(context, parameters, buffer.baseAddress, Int32(count))
+                    }
                 }
             }
             guard status == 0 else { throw Notice("A transcrição local foi interrompida. O áudio foi preservado.") }
             for segment in 0..<whisper_full_n_segments(context) {
-                if let text = whisper_full_get_segment_text(context, segment) {
-                    transcript += String(cString: text)
-                }
+                guard whisper_full_get_segment_no_speech_prob(context, segment) < 0.8,
+                      let text = whisper_full_get_segment_text(context, segment) else { continue }
+                transcript += String(cString: text)
             }
+            // Cada lote termina numa pausa; vira um parágrafo.
             transcript += "\n"
-            samples.removeAll(keepingCapacity: true)
         }
         for clip in clips.files {
             try Task.checkCancellation()
@@ -69,10 +142,10 @@ private actor EmbeddedWhisper {
                 throw Notice("Não foi possível converter o áudio. Os trechos originais estão preservados.")
             }
             samples.append(contentsOf: UnsafeBufferPointer(start: channel, count: Int(output.frameLength)))
-            if samples.count >= 16000 * 30 { try recognize() }
+            while samples.count > WhisperBatch.limit { try recognize(WhisperBatch.cut(samples)) }
         }
-        try recognize()
-        let text = transcript.trimmingCharacters(in: .whitespacesAndNewlines)
+        try recognize(samples.count)
+        let text = WhisperBatch.clean(transcript).trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { throw Notice("Nenhuma fala reconhecida. Ouça o áudio e tente novamente.") }
         return (text, clips.damaged)
     }
