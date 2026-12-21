@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import re
 import secrets
+import shutil
 import sqlite3
 import sys
 import tempfile
@@ -16,6 +17,7 @@ from datetime import datetime, timezone
 from http import HTTPStatus
 from urllib.parse import parse_qs
 from wsgiref.simple_server import WSGIRequestHandler, make_server
+from zoneinfo import ZoneInfo
 
 MAX_REQUEST = 8 * 1024 * 1024
 MAX_PAGE = 6 * 1024 * 1024
@@ -84,13 +86,61 @@ def latest(db, ident):
                       (ident,)).fetchone()
 
 
+def local_zone():
+    """Fuso dos nomes de pasta do arquivo navegável (NOTA_TZ, padrão UTC)."""
+    try:
+        return ZoneInfo(os.environ.get('NOTA_TZ') or 'UTC')
+    except Exception:
+        return timezone.utc
+
+
+def split_meta(body):
+    """Cabeçalho YAML simples ("chave: valor") no início do Markdown, como no app e na CLI."""
+    if not body.startswith('---\n'):
+        return [], body
+    rest = body[4:]
+    end = rest.find('\n---\n')
+    if end < 0:
+        if not rest.endswith('\n---'):
+            return [], body
+        end, after = len(rest) - 4, ''
+    else:
+        after = rest[end + 5:]
+    pairs = []
+    for line in rest[:end].split('\n'):
+        key, sep, value = line.partition(':')
+        if sep and key.strip():
+            pairs.append((key.strip().lower(), value.strip()))
+    return pairs, after[1:] if after.startswith('\n') else after
+
+
+def parse_time(value):
+    try:
+        moment = datetime.fromisoformat(value.replace('Z', '+00:00'))
+        return moment if moment.tzinfo else moment.replace(tzinfo=timezone.utc)
+    except (AttributeError, ValueError):
+        return None
+
+
+FORBIDDEN = re.compile(r'[\\/:*?"<>|\x00-\x1f\x7f]')
+
+
+def folder_name(title, created):
+    """Nome legível e seguro em qualquer sistema: "2026-12-21 08h55 - Título"."""
+    stamp = created.strftime('%Y-%m-%d %Hh%M')
+    clean = ' '.join(FORBIDDEN.sub(' ', title).split())[:60].strip(' .')
+    return f'{stamp} - {clean}' if clean else stamp
+
+
 class Store:
     def __init__(self, folder):
         self.home = Path(folder).expanduser().resolve()
         self.home.mkdir(mode=0o700, parents=True, exist_ok=True)
         self.path = self.home / 'nota.sqlite3'
-        self.mirror = self.home / 'markdown'
+        # Arquivo navegável: notas/AAAA-MM/<data - título>/nota.md; excluídas em notas/lixeira/.
+        self.mirror = self.home / 'notas'
         self.mirror.mkdir(mode=0o700, exist_ok=True)
+        self.index = self.mirror / '.indice.json'
         with self.transaction() as db:
             if db.execute('PRAGMA user_version').fetchone()[0] not in (0, 1):
                 raise RuntimeError('Esquema incompatível.')
@@ -175,32 +225,84 @@ class Store:
                 cursor = row['seq']
         return 200, dict(notes=rows, cursor=cursor, hasMore=cursor < last)
 
+    def _write(self, path, data):
+        fd, temp = tempfile.mkstemp(dir=path.parent, prefix='.nota-')
+        try:
+            with os.fdopen(fd, 'wb') as f:
+                f.write(data)
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(temp, path)
+        finally:
+            Path(temp).unlink(missing_ok=True)
+
+    def _load_index(self):
+        try:
+            value = json.loads(self.index.read_text())
+            return value if isinstance(value, dict) else {}
+        except (OSError, ValueError):
+            return {}
+
+    def mirror_path(self, ident):
+        """Pasta atual da nota no arquivo navegável, ou None."""
+        relative = self._load_index().get(ident)
+        return self.mirror / relative if relative else None
+
+    @staticmethod
+    def document(row, pairs, rest, title, created):
+        lines = ['titulo: ' + ' '.join(title.splitlines())]
+        known = dict(pairs)
+        for key in ('categoria', 'linha'):
+            if known.get(key):
+                lines.append(f'{key}: {known[key]}')
+        lines += ['criada: ' + created.astimezone(timezone.utc).isoformat(timespec='seconds').replace('+00:00', 'Z'),
+                  'modificada: ' + row['updated'], 'id: ' + row['note_id']]
+        lines += [f'{k}: {v}' for k, v in pairs if k not in ('categoria', 'linha', 'criada', 'titulo', 'modificada', 'id')]
+        heading = '# ' + ' '.join(row['title'].splitlines()) + '\n\n' if row['title'] else ''
+        return '---\n' + '\n'.join(lines) + '\n---\n\n' + heading + rest.strip() + '\n'
+
     def export_one(self, ident):
         # A trava de escrita impede que uma exportação antiga sobrescreva uma nova.
         with self.transaction(True) as db:
             row = latest(db, ident)
             if not row:
                 return
-            path = self.mirror / (ident + '.md')
-            if row['deleted']:
-                path.unlink(missing_ok=True)
-                return
-            content = ('# ' + ' '.join(row['title'].splitlines()) + '\n\n' if row['title'] else '') + row['body']
-            fd, temp = tempfile.mkstemp(dir=self.mirror, prefix='.nota-')
-            try:
-                with os.fdopen(fd, 'wb') as f:
-                    f.write(content.encode())
-                    f.flush()
-                    os.fsync(f.fileno())
-                os.replace(temp, path)
-            finally:
-                Path(temp).unlink(missing_ok=True)
+            pairs, rest = split_meta(row['body'])
+            first = db.execute('SELECT updated FROM events WHERE note_id=? ORDER BY rev LIMIT 1',
+                               (ident,)).fetchone()['updated']
+            created = parse_time(dict(pairs).get('criada', '')) or parse_time(first)
+            created_local = created.astimezone(local_zone())
+            title = row['title'].strip() or next((l.strip('# ').strip() for l in rest.splitlines()
+                                                  if l.strip() and not l.startswith('![')), '')
+            index = self._load_index()
+            base = Path('lixeira' if row['deleted'] else created_local.strftime('%Y-%m'))
+            target = base / folder_name(title, created_local)
+            taken = {v for k, v in index.items() if k != ident}
+            if str(target) in taken or ((self.mirror / target).exists() and index.get(ident) != str(target)):
+                target = base / (folder_name(title, created_local) + f' ({ident[:8]})')
+            old = index.get(ident)
+            folder = self.mirror / target
+            if old and old != str(target) and (self.mirror / old).is_dir():
+                # Renomeia a pasta inteira, levando junto o que houver além do nota.md.
+                folder.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+                shutil.move(str(self.mirror / old), str(folder))
+                parent = (self.mirror / old).parent
+                if parent != self.mirror and not any(parent.iterdir()):
+                    parent.rmdir()
+            folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+            self._write(folder / 'nota.md', self.document(row, pairs, rest, title or 'Sem título', created).encode())
+            index[ident] = str(target)
+            self._write(self.index, json.dumps(index, ensure_ascii=False, indent=1, sort_keys=True).encode())
 
     def rebuild(self):
         with self.transaction() as db:
             ids = [r[0] for r in db.execute('SELECT DISTINCT note_id FROM events')]
         for ident in ids:
             self.export_one(ident)
+        # Espelho antigo (markdown/<uuid>.md): só cópias geradas, substituídas pelas pastas acima.
+        legacy = self.home / 'markdown'
+        if legacy.is_dir() and all(p.suffix == '.md' or p.name.startswith('.nota-') for p in legacy.iterdir()):
+            shutil.rmtree(legacy)
 
     def backup(self, path):
         path = Path(path).expanduser().resolve()

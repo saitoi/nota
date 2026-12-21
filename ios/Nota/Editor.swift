@@ -1,3 +1,4 @@
+import PhotosUI
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -35,7 +36,9 @@ struct Editor: View {
     let id: String
     @EnvironmentObject private var book: Notebook
     @Environment(\.dismiss) private var dismiss
-    @StateObject private var player = Playback()
+    @EnvironmentObject private var player: Playback
+    @State private var photo: PhotosPickerItem?
+    @State private var choosingPhoto = false
     @State private var panel: Panel?
     @State private var confirm: Confirm?
     @State private var export = false
@@ -64,9 +67,20 @@ struct Editor: View {
         })
     }
 
-    private func text(_ note: Note) -> Binding<String> {
-        SummarizedBody(note.body) != nil ? part(transcript: showTranscript) : value(\.body)
+    /// Texto da nota sem o cabeçalho YAML, que é preservado ao salvar.
+    private var content: Binding<String> {
+        Binding(get: { book.notes[id]?.content ?? "" }, set: { newValue in
+            guard let note = book.notes[id] else { return }
+            book.setField(\.body, in: id, to: note.meta.join(newValue), archive: firstEdit)
+            firstEdit = false
+        })
     }
+
+    private func text(_ note: Note) -> Binding<String> {
+        SummarizedBody(note.body) != nil ? part(transcript: showTranscript) : content
+    }
+
+    private var appendingHere: Bool { book.appending && book.recordingID == id }
 
     var body: some View {
         Group {
@@ -110,7 +124,19 @@ struct Editor: View {
         .onChange(of: focus) { _, focused in
             if !focused { withAnimation(.snappy) { editing = false } }
         }
-        .onDisappear { player.stop() }
+        .photosPicker(isPresented: $choosingPhoto, selection: $photo, matching: .images)
+        .onChange(of: photo) { _, item in
+            guard let item else { return }
+            photo = nil
+            let transcript = showTranscript
+            Task {
+                if let data = try? await item.loadTransferable(type: Data.self) {
+                    book.addImage(data, to: id, inTranscript: transcript)
+                } else {
+                    book.alert = "Não foi possível abrir a imagem."
+                }
+            }
+        }
     }
 
     private func contents(_ note: Note) -> some View {
@@ -146,7 +172,7 @@ struct Editor: View {
                             Text("Transcrevendo no aparelho…").foregroundStyle(.secondary)
                         }
                     } else {
-                        MarkdownView(text: text(note).wrappedValue) { line in
+                        MarkdownView(text: text(note).wrappedValue, base: book.ledger?.audioDirectory(id)) { line in
                             guard !note.deleted else { return }
                             let binding = text(note)
                             binding.wrappedValue = MarkdownBlock.toggleTask(in: binding.wrappedValue, line: line)
@@ -171,18 +197,62 @@ struct Editor: View {
         .overlay(alignment: .bottomTrailing) {
             if !focus {
                 HStack(spacing: 10) {
-                    if let directory = audio(note) {
-                        Button {
-                            if player.playing { player.stop() } else { player.play(directory) }
+                    if appendingHere {
+                        Text(book.started, style: .timer)
+                            .font(.body.monospacedDigit().weight(.medium))
+                            .foregroundStyle(.red)
+                            .fixedSize()
+                            .padding(.horizontal, 4)
+                            .onReceive(Timer.publish(every: 1, on: .main, in: .common).autoconnect()) { _ in
+                                book.checkRecording()
+                            }
+                        Button(role: .destructive) {
+                            withAnimation(.snappy) { book.stop(cancel: true) }
                         } label: {
-                            Image(systemName: player.playing ? "stop.fill" : "play.fill")
+                            Image(systemName: "trash").font(.body.weight(.semibold)).frame(width: 44, height: 44)
+                        }
+                        .buttonStyle(.glass)
+                        .buttonBorderShape(.circle)
+                        .foregroundStyle(.red)
+                        .accessibilityLabel("Descartar acréscimo")
+                    } else if canAppend(note) {
+                        Button {
+                            Task { await book.begin(appendingTo: id) }
+                        } label: {
+                            Image(systemName: "mic.badge.plus")
+                                .font(.body.weight(.semibold))
+                                .frame(width: 44, height: 44)
+                        }
+                        .buttonStyle(.glass)
+                        .buttonBorderShape(.circle)
+                        .disabled(book.requestingMic)
+                        .accessibilityLabel("Acrescentar por voz")
+                        .accessibilityHint("Grava mais um trecho e soma ao fim desta nota.")
+                    }
+                    if appendingHere {
+                        Button {
+                            withAnimation(.snappy) { book.stop() }
+                        } label: {
+                            Image(systemName: "stop.fill").font(.body.weight(.semibold)).frame(width: 44, height: 44)
+                        }
+                        .buttonStyle(.glassProminent)
+                        .buttonBorderShape(.circle)
+                        .tint(.red)
+                        .accessibilityLabel("Parar e acrescentar")
+                    } else if let directory = audio(note) {
+                        let current = player.noteID == id
+                        Button {
+                            if current { player.toggle() }
+                            else { player.play(directory, note: id, title: note.heading) }
+                        } label: {
+                            Image(systemName: current && player.playing ? "pause.fill" : "play.fill")
                                 .font(.body.weight(.semibold))
                                 .contentTransition(.symbolEffect(.replace))
                                 .frame(width: 44, height: 44)
                         }
                         .buttonStyle(.glass)
                         .buttonBorderShape(.circle)
-                        .accessibilityLabel(player.playing ? "Parar áudio" : "Ouvir gravação")
+                        .accessibilityLabel(current && player.playing ? "Pausar áudio" : "Ouvir gravação")
                     }
                     if summarized {
                         Button {
@@ -205,13 +275,19 @@ struct Editor: View {
             }
         }
         .animation(.snappy, value: focus)
+        .animation(.snappy, value: appendingHere)
+    }
+
+    private func canAppend(_ note: Note) -> Bool {
+        !note.deleted && note.conflict == nil && book.recordingID == nil && !book.adding.contains(id) &&
+            note.voice?.state != .processing && note.voice?.state != .recording
     }
 
     /// Pasta do áudio local, quando a gravação ainda existe e pode ser ouvida.
     private func audio(_ note: Note) -> URL? {
         guard let voice = note.voice, voice.state != .removed, voice.state != .recording,
               let directory = book.ledger?.audioDirectory(id),
-              FileManager.default.fileExists(atPath: directory.path) else { return nil }
+              (try? Clips.files(in: directory).isEmpty) == false else { return nil }
         return directory
     }
 
@@ -233,7 +309,7 @@ struct Editor: View {
             if let issue = voice.issue { Text(issue).font(.footnote).foregroundStyle(.secondary) }
             if voice.original == nil, voice.state == .failed || voice.state == .interrupted, !note.deleted {
                 Button("Transcrever de novo", systemImage: "arrow.clockwise") {
-                    player.stop()
+                    if player.noteID == id { player.stop() }
                     book.transcribe(id)
                 }.buttonStyle(.bordered)
             }
@@ -246,6 +322,12 @@ struct Editor: View {
             ProgressView("Revisando no aparelho").font(.footnote)
         } else if let issue = book.reviewIssues[id] {
             Text(issue).font(.footnote).foregroundStyle(.secondary)
+        }
+        if book.adding.contains(id) {
+            HStack(spacing: 8) {
+                ProgressView()
+                Text("Transcrevendo o acréscimo…").font(.footnote).foregroundStyle(.secondary)
+            }
         }
         if book.summarizing.contains(id) {
             HStack(spacing: 8) {
@@ -282,6 +364,18 @@ struct Editor: View {
         Menu {
             Button("Gerar título e resumo", systemImage: "text.alignleft") { book.summarize(id) }
                 .disabled(note.deleted || note.summarySource.isEmpty || book.summarizing.contains(id))
+            if !note.deleted {
+                Menu("Categoria", systemImage: note.category?.symbol ?? "tag") {
+                    Picker("Categoria", selection: Binding(get: { note.category },
+                                                           set: { book.setCategory($0, of: id) })) {
+                        Text("Sem categoria").tag(NoteCategory?.none)
+                        ForEach(NoteCategory.allCases) { category in
+                            Label(category.label, systemImage: category.symbol).tag(NoteCategory?.some(category))
+                        }
+                    }
+                }
+                Button("Adicionar imagem", systemImage: "photo") { choosingPhoto = true }
+            }
             if !note.deleted && note.review == nil {
                 Button("Revisar no aparelho", systemImage: "text.badge.checkmark") { book.review(id) }
                     .disabled(book.reviewing.contains(id) || note.body.isEmpty)
@@ -309,7 +403,7 @@ struct Editor: View {
             return Alert(title: Text("Apagar o áudio deste iPhone?"),
                          message: Text("A gravação pode ser o único registro da sua fala. Esta ação não pode ser desfeita. O texto será mantido."),
                          primaryButton: .destructive(Text("Apagar áudio")) {
-                player.stop()
+                if player.noteID == id { player.stop() }
                 book.discardAudio(id)
             }, secondaryButton: .cancel())
         case .trash:
@@ -325,6 +419,8 @@ struct Editor: View {
 /// Markdown simples e nativo: títulos, listas, tarefas marcáveis, numeração e ênfase em linha.
 struct MarkdownView: View {
     let text: String
+    /// Pasta da nota, de onde vêm as imagens referenciadas por caminho relativo.
+    var base: URL?
     var onToggle: ((Int) -> Void)?
     @ScaledMetric(relativeTo: .body) private var dot: CGFloat = 7
 
@@ -390,6 +486,21 @@ struct MarkdownView: View {
             .padding(.leading, CGFloat(level) * 18)
         case .paragraph(let value):
             inline(value)
+        case .image(let description, let path):
+            if let base, !path.contains(".."),
+               let image = UIImage(contentsOfFile: base.appendingPathComponent(path).path) {
+                Image(uiImage: image)
+                    .resizable()
+                    .scaledToFit()
+                    .frame(maxWidth: .infinity, maxHeight: 420)
+                    .clipShape(.rect(cornerRadius: 14))
+                    .accessibilityLabel(description.isEmpty ? "Imagem" : description)
+                    .padding(.vertical, 4)
+            } else {
+                Label("Imagem não disponível neste aparelho", systemImage: "photo")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
         case .space:
             Color.clear.frame(height: 4)
         }
@@ -406,14 +517,14 @@ private struct Comparison: View {
     var body: some View {
         ScrollView {
             if let note = book.notes[id], let text = original ? note.voice?.original : note.review?.suggestion {
-                let stale = !original && (note.review?.version != note.version || note.review?.source != note.body)
+                let stale = !original && (note.review?.version != note.version || note.review?.source != note.content)
                 VStack(alignment: .leading, spacing: 16) {
                     if stale {
                         Label("A nota mudou depois que a revisão começou. Confira o texto atual antes de substituir.",
                               systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
                         section("Entrada da revisão", note.review?.source ?? "")
                     }
-                    section("Texto atual", note.body)
+                    section("Texto atual", note.content)
                     section(original ? "Transcrição original" : "Sugestão completa", text)
                     if !note.deleted {
                         Button(original ? "Recuperar original" : "Aceitar revisão") {
@@ -439,7 +550,8 @@ private struct Comparison: View {
 
     private func replace(_ text: String) {
         if book.edit(id, { note in
-            note.body = text
+            // O cabeçalho (categoria, linha-resumo, data) continua como estava.
+            note.body = note.meta.join(text)
             if !original { note.review = nil }
         }) { dismiss() }
     }

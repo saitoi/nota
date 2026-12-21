@@ -9,16 +9,16 @@ final class NotaTests: XCTestCase {
         calendar.timeZone = try XCTUnwrap(TimeZone(secondsFromGMT: -3 * 3600))
         let formatter = ISO8601DateFormatter()
         var evening = Note()
-        evening.modified = try XCTUnwrap(formatter.date(from: "2026-12-21T02:50:00Z"))
+        evening.created = try XCTUnwrap(formatter.date(from: "2026-12-21T02:50:00Z"))
         var morning = Note()
-        morning.modified = try XCTUnwrap(formatter.date(from: "2026-12-20T12:00:00Z"))
+        morning.created = try XCTUnwrap(formatter.date(from: "2026-12-20T12:00:00Z"))
         var nextDay = Note()
-        nextDay.modified = try XCTUnwrap(formatter.date(from: "2026-12-21T03:10:00Z"))
+        nextDay.created = try XCTUnwrap(formatter.date(from: "2026-12-21T03:10:00Z"))
         let groups = NoteDay.grouped([morning, evening, nextDay], calendar: calendar)
         XCTAssertEqual(groups.count, 2)
         XCTAssertEqual(groups[0].notes.map(\.id), [nextDay.id])
         XCTAssertEqual(groups[1].notes.map(\.id), [evening.id, morning.id])
-        XCTAssertEqual(groups[1].latest, evening.modified)
+        XCTAssertEqual(groups[1].latest, evening.created)
         XCTAssertEqual(calendar.component(.day, from: groups[1].id), 20)
     }
 
@@ -28,7 +28,7 @@ final class NotaTests: XCTestCase {
         first.id = "a"
         var second = Note()
         second.id = "b"
-        second.modified = first.modified
+        second.created = first.created
         XCTAssertEqual(NoteDay.grouped([second, first]).first?.notes.map(\.id), ["a", "b"])
     }
 
@@ -39,9 +39,9 @@ final class NotaTests: XCTestCase {
         local.timeZone = try XCTUnwrap(TimeZone(secondsFromGMT: -3 * 3600))
         let formatter = ISO8601DateFormatter()
         var first = Note()
-        first.modified = try XCTUnwrap(formatter.date(from: "2026-12-20T23:30:00Z"))
+        first.created = try XCTUnwrap(formatter.date(from: "2026-12-20T23:30:00Z"))
         var second = Note()
-        second.modified = try XCTUnwrap(formatter.date(from: "2026-12-21T01:30:00Z"))
+        second.created = try XCTUnwrap(formatter.date(from: "2026-12-21T01:30:00Z"))
         XCTAssertEqual(NoteDay.grouped([first, second], calendar: utc).count, 2)
         XCTAssertEqual(NoteDay.grouped([first, second], calendar: local).count, 1)
     }
@@ -80,7 +80,8 @@ final class NotaTests: XCTestCase {
         try note.acceptSummary()
         XCTAssertEqual(note.title, "Pagamento e host")
         XCTAssertTrue(note.body.hasSuffix(original))
-        XCTAssertTrue(note.body.hasPrefix("## Resumo"))
+        XCTAssertTrue(note.content.hasPrefix("## Resumo"))
+        XCTAssertNotNil(note.meta.created)
         XCTAssertNil(note.summary)
         XCTAssertEqual(note.pending?.body, note.body)
     }
@@ -488,5 +489,113 @@ final class NotaTests: XCTestCase {
         try reopened.recover()
         XCTAssertEqual(reopened.notes[id]?.voice?.confirmed, true)
         XCTAssertNotNil(try reopened.prepare(id))
+    }
+
+    func testFrontMatterIsParsedPreservedAndRoundTrips() {
+        let body = "---\ncategoria: tarefa\nlinha: Pendências de amanhã\ncriada: 2026-12-21T11:55:00Z\ntag: x\n---\n\n## Resumo\n\n- Item\n\n## Transcrição\n\nFala"
+        let (meta, rest) = NoteMeta.split(body)
+        XCTAssertEqual(meta.kind, .tarefa)
+        XCTAssertEqual(meta.line, "Pendências de amanhã")
+        XCTAssertEqual(meta.extra, ["tag: x"])
+        XCTAssertNotNil(meta.date)
+        XCTAssertTrue(rest.hasPrefix("## Resumo"))
+        XCTAssertEqual(meta.join(rest), body)
+        let parts = try? XCTUnwrap(SummarizedBody(body))
+        XCTAssertEqual(parts?.summary, "- Item")
+        XCTAssertEqual(parts?.transcript, "Fala")
+        XCTAssertEqual(parts?.markdown, body)
+        // Sem cabeçalho, nada muda; um "---" solto no texto não é cabeçalho.
+        XCTAssertEqual(NoteMeta.split("Texto comum").rest, "Texto comum")
+        XCTAssertEqual(NoteMeta.split("---\nsem fim").rest, "---\nsem fim")
+        XCTAssertEqual(NoteMeta().join("Texto"), "Texto")
+    }
+
+    func testNoteMetaFeedsListAndKeepsCreationOrder() throws {
+        var note = Note()
+        note.created = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-12-20T10:00:00Z"))
+        note.body = SummarizedBody(summary: "- Comprar pão", transcript: "Preciso comprar pão.").markdown
+        note.set { $0.category = "tarefa"; $0.line = "Comprar pão" }
+        XCTAssertEqual(note.category, .tarefa)
+        XCTAssertEqual(note.gist, "Comprar pão")
+        XCTAssertEqual(note.meta.created, "2026-12-20T10:00:00Z")
+        XCTAssertEqual(note.summarySource, "Preciso comprar pão.")
+        XCTAssertEqual(note.lines.first, "• Comprar pão")
+        // A data da lista é a criação, não a última edição.
+        note.changed()
+        XCTAssertEqual(note.date, note.created)
+        // Remover a categoria preserva a linha e a data.
+        note.set { $0.category = nil }
+        XCTAssertNil(note.category)
+        XCTAssertEqual(note.meta.line, "Comprar pão")
+    }
+
+    func testSummaryKeepsChosenCategoryAndAddsLine() throws {
+        var note = Note()
+        note.body = "Lembrar de ligar para a Ana."
+        note.set { $0.category = "registro" }
+        note.changed()
+        let proposal = NoteSummary(source: note.summarySource, version: note.version, title: "Ligar",
+                                   text: "- Ligar para a Ana", line: "Ligar para a Ana", category: "tarefa")
+        try note.apply(summary: proposal)
+        XCTAssertEqual(note.category, .registro)
+        XCTAssertEqual(note.meta.line, "Ligar para a Ana")
+        XCTAssertEqual(SummarizedBody(note.body)?.transcript, "Lembrar de ligar para a Ana.")
+    }
+
+    func testAppendingVoiceAddsToTranscriptAndSummaryWithoutRewriting() {
+        var note = Note()
+        note.body = NoteMeta(category: "tarefa").join(
+            SummarizedBody(summary: "- [x] Pão", transcript: "Comprar pão.").markdown)
+        note.append(transcript: "E também leite.")
+        note.append(summary: "- [ ] Leite\nOvos")
+        let parts = SummarizedBody(note.body)
+        XCTAssertEqual(parts?.transcript, "Comprar pão.\n\nE também leite.")
+        XCTAssertEqual(parts?.summary, "- [x] Pão\n- [ ] Leite\n- Ovos")
+        XCTAssertEqual(note.category, .tarefa)
+        var plain = Note()
+        plain.append(transcript: "Primeiro")
+        plain.append(transcript: "Segundo")
+        XCTAssertEqual(plain.body, "Primeiro\n\nSegundo")
+    }
+
+    func testImageLinesRenderAsImagesAndStayOutOfPreview() {
+        XCTAssertEqual(MarkdownBlock.parse("![foto](imagens/a.jpg)"), [.image("foto", "imagens/a.jpg")])
+        XCTAssertEqual(MarkdownBlock.parse("![](https://exemplo.com/a.jpg)"), [.paragraph("![](https://exemplo.com/a.jpg)")])
+        var note = Note()
+        note.title = "Foto"
+        note.body = "![](imagens/a.jpg)\nTexto"
+        XCTAssertEqual(note.preview, "Texto")
+    }
+
+    func testAdditionClipsContinueNumberingAndExportBuildsZip() throws {
+        let root = try folder()
+        let db = try Ledger(root: root)
+        var note = try db.create(voice: true)
+        let main = db.audioDirectory(note.id), extra = db.additionDirectory(note.id)
+        try FileManager.default.createDirectory(at: extra, withIntermediateDirectories: true)
+        let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 16_000, channels: 1))
+        func tone(_ url: URL) throws {
+            let file = try AVAudioFile(forWriting: url, settings: format.settings)
+            let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 16_000))
+            buffer.frameLength = 16_000
+            for index in 0..<16_000 { buffer.floatChannelData![0][index] = sin(Float(index) * 0.1) * 0.3 }
+            try file.write(from: buffer)
+        }
+        try tone(main.appendingPathComponent("parte-00000000.caf"))
+        try tone(extra.appendingPathComponent("parte-00000000.caf"))
+        try Clips.merge(from: extra, into: main)
+        XCTAssertEqual(try Clips.files(in: main).map(\.lastPathComponent), ["parte-00000000.caf", "parte-00000001.caf"])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: extra.path))
+        XCTAssertEqual(Clips.duration(try Clips.files(in: main)), 2, accuracy: 0.01)
+        try db.update(note.id) { $0.title = "Lista: compras/feira"; $0.body = "- Pão"; $0.changed() }
+        note = try XCTUnwrap(db.notes[note.id])
+        let item = Exporter.item(note, folder: main)
+        XCTAssertFalse(Exporter.name(item).contains("/"))
+        XCTAssertFalse(Exporter.name(item).contains(":"))
+        XCTAssertTrue(Exporter.markdown(item).contains("id: " + note.id))
+        let zip = try Exporter.archive([item])
+        defer { try? FileManager.default.removeItem(at: zip) }
+        let header = try FileHandle(forReadingFrom: zip).readData(ofLength: 2)
+        XCTAssertEqual(header, Data("PK".utf8))
     }
 }

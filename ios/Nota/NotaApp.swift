@@ -10,6 +10,7 @@ struct NotaApp: App {
         WindowGroup {
             Home()
                 .environmentObject(book)
+                .environmentObject(book.player)
         }
     }
 }
@@ -27,16 +28,26 @@ struct Home: View {
     @Environment(\.calendar) private var calendar
     @Environment(\.timeZone) private var timeZone
     @Environment(\.locale) private var locale
+    @EnvironmentObject private var player: Playback
     @State private var path = [Screen]()
     @State private var search = ""
+    @State private var filter: NoteCategory?
+    /// Notas marcadas para exportar; nil fora do modo de seleção.
+    @State private var selection: Set<String>?
+    @State private var exporting = false
+    @State private var shared: SharedFile?
 
     private var capturing: Bool { book.recordingID != nil }
+    private var selecting: Bool { selection != nil }
+    private var visible: [Note] { book.notes.values.filter { !$0.isTrashed } }
     private var notes: [Note] {
-        book.notes.values.filter {
-            !$0.isTrashed && (search.isEmpty || $0.title.localizedStandardContains(search)
-                               || $0.body.localizedStandardContains(search))
+        visible.filter {
+            (filter == nil || $0.category == filter) &&
+            (search.isEmpty || $0.title.localizedStandardContains(search)
+             || $0.body.localizedStandardContains(search))
         }
     }
+    private var categorized: Bool { visible.contains { $0.category != nil } }
     private var localCalendar: Calendar {
         var value = calendar
         value.timeZone = timeZone
@@ -64,8 +75,30 @@ struct Home: View {
                 }
             }
             .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                if selecting {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button(selection?.count == notes.count ? "Nenhuma" : "Todas") {
+                            withAnimation(.snappy) {
+                                selection = selection?.count == notes.count ? [] : Set(notes.map(\.id))
+                            }
+                        }
+                    }
+                } else if categorized {
+                    ToolbarItem(placement: .principal) {
+                        Picker("Categoria", selection: $filter.animation(.snappy)) {
+                            Text("Todas").tag(NoteCategory?.none)
+                            ForEach(NoteCategory.allCases) { category in
+                                Text(category.label).tag(NoteCategory?.some(category))
+                            }
+                        }
+                        .pickerStyle(.segmented)
+                        .fixedSize()
+                    }
+                }
+            }
             .safeAreaInset(edge: .bottom, spacing: 0) {
-                if book.ledger != nil { controls }
+                if book.ledger != nil { selecting ? AnyView(selectionBar) : AnyView(controls) }
             }
             .navigationDestination(for: Screen.self) { screen in
                 switch screen {
@@ -74,6 +107,15 @@ struct Home: View {
                 case .trash: TrashView()
                 }
             }
+        }
+        .safeAreaInset(edge: .top, spacing: 0) {
+            PlayerBar { id in
+                if path.last != .edit(id) { path.append(.edit(id)) }
+            }
+        }
+        .animation(.snappy, value: player.noteID)
+        .sheet(item: $shared) { file in
+            ShareSheet(url: file.url).presentationDetents([.medium, .large])
         }
         .overlay(alignment: .bottom) { toast }
         .animation(.snappy, value: book.toast)
@@ -136,25 +178,12 @@ struct Home: View {
                 ForEach(days) { day in
                     Section {
                         ForEach(day.notes) { note in
-                            NavigationLink(value: Screen.edit(note.id)) {
-                                NoteRow(note: note,
-                                        recordingSince: book.recordingID == note.id ? book.started : nil,
-                                        reviewing: book.reviewing.contains(note.id),
-                                        summarizing: book.summarizing.contains(note.id))
-                            }
-                            .navigationLinkIndicatorVisibility(.hidden)
-                            .id(note.id)
-                            .swipeActions(edge: .leading, allowsFullSwipe: true) { trashButton(note) }
-                            .swipeActions(edge: .trailing, allowsFullSwipe: true) { trashButton(note) }
+                            row(note)
                         }
                     } header: {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(dayName(day.id))
-                                .font(.headline).foregroundStyle(.primary)
-                            Text(day.latest.formatted(timeFormat))
-                                .font(.caption).foregroundStyle(.secondary)
-                        }
-                        .padding(.top, 6)
+                        Text(dayName(day.id))
+                            .font(.headline).foregroundStyle(.primary)
+                            .padding(.top, 6)
                         .textCase(nil)
                         .accessibilityElement(children: .combine)
                         .accessibilityAddTraits(.isHeader)
@@ -177,6 +206,115 @@ struct Home: View {
         }
     }
 
+    private func noteRow(_ note: Note) -> NoteRow {
+        NoteRow(note: note, time: note.date.formatted(timeFormat),
+                recordingSince: book.recordingID == note.id ? book.started : nil,
+                reviewing: book.reviewing.contains(note.id) || book.adding.contains(note.id),
+                summarizing: book.summarizing.contains(note.id))
+    }
+
+    @ViewBuilder
+    private func row(_ note: Note) -> some View {
+        if let selection {
+            let chosen = selection.contains(note.id)
+            Button {
+                withAnimation(.snappy) {
+                    if chosen { self.selection?.remove(note.id) } else { self.selection?.insert(note.id) }
+                }
+            } label: {
+                HStack(spacing: 12) {
+                    Image(systemName: chosen ? "checkmark.circle.fill" : "circle")
+                        .font(.title3)
+                        .foregroundStyle(chosen ? Color.accentColor : Color.secondary)
+                        .contentTransition(.symbolEffect(.replace))
+                    noteRow(note)
+                }
+            }
+            .buttonStyle(.plain)
+            .id(note.id)
+            .accessibilityAddTraits(chosen ? .isSelected : [])
+        } else {
+            NavigationLink(value: Screen.edit(note.id)) { noteRow(note) }
+                .navigationLinkIndicatorVisibility(.hidden)
+                .id(note.id)
+                .swipeActions(edge: .leading, allowsFullSwipe: true) { trashButton(note) }
+                .swipeActions(edge: .trailing, allowsFullSwipe: true) { trashButton(note) }
+                .contextMenu {
+                    Button("Selecionar", systemImage: "checkmark.circle") {
+                        withAnimation(.snappy) { selection = [note.id] }
+                    }
+                    Button("Exportar", systemImage: "square.and.arrow.up") { export([note.id]) }
+                    Menu("Categoria", systemImage: "tag") { categoryPicker(note) }
+                    trashButton(note)
+                }
+        }
+    }
+
+    private func categoryPicker(_ note: Note) -> some View {
+        Picker("Categoria", selection: Binding(get: { note.category },
+                                               set: { book.setCategory($0, of: note.id) })) {
+            Text("Sem categoria").tag(NoteCategory?.none)
+            ForEach(NoteCategory.allCases) { category in
+                Label(category.label, systemImage: category.symbol).tag(NoteCategory?.some(category))
+            }
+        }
+    }
+
+    private func export(_ ids: [String]) {
+        guard !exporting, let ledger = book.ledger else { return }
+        let items = ids.compactMap { id in book.notes[id].map { Exporter.item($0, folder: ledger.audioDirectory(id)) } }
+            .sorted { $0.date < $1.date }
+        guard !items.isEmpty else { return }
+        exporting = true
+        Task {
+            defer { exporting = false }
+            do {
+                let url = try await Task.detached(priority: .userInitiated) { try Exporter.archive(items) }.value
+                withAnimation(.snappy) { selection = nil }
+                shared = SharedFile(url: url)
+            } catch {
+                book.alert = "Não foi possível exportar as notas."
+            }
+        }
+    }
+
+    private var selectionBar: some View {
+        HStack(spacing: 12) {
+            Button {
+                withAnimation(.snappy) { selection = nil }
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.title3.weight(.semibold))
+                    .frame(width: 50, height: 50)
+            }
+            .buttonStyle(.glass)
+            .buttonBorderShape(.circle)
+            .foregroundStyle(.primary)
+            .accessibilityLabel("Cancelar seleção")
+            Spacer(minLength: 0)
+            Text(selection?.isEmpty == false ? "\(selection?.count ?? 0) selecionada(s)" : "Toque nas notas")
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(.secondary)
+                .contentTransition(.numericText())
+            Spacer(minLength: 0)
+            Button {
+                export(Array(selection ?? []))
+            } label: {
+                Group {
+                    if exporting { ProgressView() } else { Image(systemName: "square.and.arrow.up").font(.title2) }
+                }
+                .frame(width: 58, height: 58)
+            }
+            .buttonStyle(.glassProminent)
+            .buttonBorderShape(.circle)
+            .disabled(selection?.isEmpty != false || exporting)
+            .accessibilityLabel("Exportar em ZIP")
+        }
+        .padding(.horizontal, 20)
+        .padding(.vertical, 12)
+        .transition(.move(edge: .bottom).combined(with: .opacity))
+    }
+
     private func trashButton(_ note: Note) -> some View {
         Button(role: .destructive) {
             withAnimation(.snappy) { book.trash(note.id) }
@@ -190,6 +328,9 @@ struct Home: View {
 
     private var options: some View {
         Menu {
+            Button("Selecionar e exportar", systemImage: "checkmark.circle") {
+                withAnimation(.snappy) { selection = [] }
+            }.disabled(notes.isEmpty)
             Button("Sincronizar agora", systemImage: "arrow.triangle.2.circlepath") {
                 if book.settings.enabled { book.sync(manual: true) }
                 else { path.append(.settings) }
@@ -305,6 +446,7 @@ struct Home: View {
 
 private struct NoteRow: View {
     let note: Note
+    var time: String?
     let recordingSince: Date?
     let reviewing: Bool
     let summarizing: Bool
@@ -336,9 +478,19 @@ private struct NoteRow: View {
                 }
                 .transition(.opacity)
             } else {
-                Text(verbatim: note.heading).font(.headline).lineLimit(1)
-                if let preview = note.preview {
-                    Text(verbatim: preview).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(verbatim: note.heading).font(.headline).lineLimit(1)
+                    Spacer(minLength: 4)
+                    if note.category == .tarefa {
+                        Image(systemName: "checklist").font(.caption).foregroundStyle(.secondary)
+                            .accessibilityLabel("Tarefa")
+                    }
+                    if let time {
+                        Text(time).font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
+                    }
+                }
+                if let gist = note.gist {
+                    Text(verbatim: gist).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
                 }
             }
             if let state {
@@ -358,7 +510,8 @@ private struct TrashView: View {
     var body: some View {
         List(book.notes.values.filter { $0.isTrashed }.sorted { $0.modified > $1.modified }) { note in
             NavigationLink(value: Screen.edit(note.id)) {
-                NoteRow(note: note, recordingSince: nil, reviewing: false, summarizing: false)
+                NoteRow(note: note, time: note.date.formatted(date: .abbreviated, time: .shortened),
+                        recordingSince: nil, reviewing: false, summarizing: false)
             }
             .navigationLinkIndicatorVisibility(.hidden)
             .swipeActions(edge: .trailing) {
@@ -376,6 +529,82 @@ private struct TrashView: View {
             if !book.notes.values.contains(where: { $0.isTrashed }) {
                 ContentUnavailableView("Nenhuma nota excluída", systemImage: "trash")
             }
+        }
+    }
+}
+
+/// Barra no topo enquanto um áudio toca: título, progresso (arraste para avançar) e parar.
+/// Some sozinha quando o áudio chega ao fim.
+private struct PlayerBar: View {
+    @EnvironmentObject private var player: Playback
+    let open: (String) -> Void
+
+    private func clock(_ seconds: TimeInterval) -> String {
+        let value = max(0, Int(seconds.rounded()))
+        return String(format: "%d:%02d", value / 60, value % 60)
+    }
+
+    var body: some View {
+        if let id = player.noteID {
+            TimelineView(.periodic(from: .now, by: 0.25)) { _ in
+                let fraction = player.duration > 0 ? min(1, player.elapsed / player.duration) : 0
+                VStack(spacing: 6) {
+                    HStack(spacing: 10) {
+                        Button { player.toggle() } label: {
+                            Image(systemName: player.playing ? "pause.fill" : "play.fill")
+                                .font(.body.weight(.semibold))
+                                .contentTransition(.symbolEffect(.replace))
+                                .frame(width: 32, height: 32)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(player.playing ? "Pausar" : "Continuar")
+                        Button { open(id) } label: {
+                            Text(verbatim: player.title.isEmpty ? "Nota de voz" : player.title)
+                                .font(.subheadline.weight(.semibold))
+                                .lineLimit(1)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityHint("Abre a nota.")
+                        Text(clock(player.duration - player.elapsed))
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                        Button { withAnimation(.snappy) { player.stop() } } label: {
+                            Image(systemName: "xmark")
+                                .font(.footnote.weight(.bold))
+                                .frame(width: 32, height: 32)
+                        }
+                        .buttonStyle(.plain)
+                        .foregroundStyle(.secondary)
+                        .accessibilityLabel("Parar áudio")
+                    }
+                    GeometryReader { geometry in
+                        ZStack(alignment: .leading) {
+                            Capsule().fill(.quaternary)
+                            Capsule().fill(Color.accentColor)
+                                .frame(width: max(4, geometry.size.width * fraction))
+                        }
+                        .contentShape(Rectangle().inset(by: -10))
+                        .gesture(DragGesture(minimumDistance: 0).onEnded { value in
+                            player.seek(to: value.location.x / max(1, geometry.size.width))
+                        })
+                    }
+                    .frame(height: 4)
+                    .accessibilityElement()
+                    .accessibilityLabel("Progresso")
+                    .accessibilityValue("\(Int(fraction * 100)) por cento")
+                    .accessibilityAdjustableAction { direction in
+                        let step = 10 / max(1, player.duration)
+                        player.seek(to: fraction + (direction == .increment ? step : -step))
+                    }
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+                .glassEffect(.regular, in: .rect(cornerRadius: 20))
+                .padding(.horizontal, 12)
+                .padding(.bottom, 4)
+            }
+            .transition(.move(edge: .top).combined(with: .opacity))
         }
     }
 }

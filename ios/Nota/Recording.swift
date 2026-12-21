@@ -19,6 +19,56 @@ enum Clips {
         return (valid, valid.count != all.count)
     }
 
+    /// Move os trechos de um acréscimo para a pasta principal, continuando a numeração.
+    static func merge(from addition: URL, into folder: URL) throws {
+        guard FileManager.default.fileExists(atPath: addition.path) else { return }
+        var next = (try files(in: folder).last.flatMap {
+            Int($0.deletingPathExtension().lastPathComponent.dropFirst("parte-".count))
+        } ?? -1) + 1
+        for clip in try files(in: addition) {
+            let target = folder.appendingPathComponent(String(format: "parte-%08d.caf", next))
+            try FileManager.default.moveItem(at: clip, to: target)
+            next += 1
+        }
+        try FileManager.default.removeItem(at: addition)
+    }
+
+    /// Duração total dos trechos legíveis, em segundos.
+    static func duration(_ files: [URL]) -> TimeInterval {
+        files.reduce(0) { total, url in
+            guard let file = try? AVAudioFile(forReading: url) else { return total }
+            return total + Double(file.length) / file.fileFormat.sampleRate
+        }
+    }
+
+    /// Junta os trechos num único arquivo AAC (.m4a), pequeno e fácil de abrir em qualquer sistema.
+    static func compress(_ files: [URL], to target: URL) throws {
+        guard let first = files.first else { throw Notice("Gravação vazia.") }
+        let source = try AVAudioFile(forReading: first)
+        let settings: [String: Any] = [
+            AVFormatIDKey: kAudioFormatMPEG4AAC,
+            AVSampleRateKey: source.fileFormat.sampleRate,
+            AVNumberOfChannelsKey: source.fileFormat.channelCount,
+            AVEncoderBitRateKey: 64_000
+        ]
+        let output = try AVAudioFile(forWriting: target, settings: settings,
+                                     commonFormat: source.processingFormat.commonFormat,
+                                     interleaved: source.processingFormat.isInterleaved)
+        defer { output.close() }
+        for url in files {
+            let input = try AVAudioFile(forReading: url)
+            guard input.processingFormat.isEqual(output.processingFormat),
+                  let buffer = AVAudioPCMBuffer(pcmFormat: input.processingFormat, frameCapacity: 16_384) else {
+                throw Notice("O formato do áudio mudou entre os trechos.")
+            }
+            while input.framePosition < input.length {
+                try input.read(into: buffer, frameCount: buffer.frameCapacity)
+                guard buffer.frameLength > 0 else { break }
+                try output.write(from: buffer)
+            }
+        }
+    }
+
     static func join(_ files: [URL], to target: URL) throws {
         guard let first = files.first else { throw Notice("Gravação vazia.") }
         let source = try AVAudioFile(forReading: first)
@@ -140,34 +190,59 @@ final class Recorder {
     }
 }
 
+/// Reprodução do áudio de uma nota. Vive no app inteiro: continua tocando quando você sai da nota,
+/// e a barra no topo mostra o progresso até o fim.
 @MainActor
 final class Playback: NSObject, ObservableObject, AVAudioPlayerDelegate {
+    @Published private(set) var noteID: String?
+    @Published private(set) var title = ""
     @Published private(set) var playing = false
+    @Published private(set) var duration: TimeInterval = 0
     @Published var issue: String?
-    private var queue = [URL]()
+    private var clips = [URL]()
+    private var offsets = [TimeInterval]()
+    private var index = 0
     private var current: AVAudioPlayer?
 
-    func play(_ folder: URL) {
+    var active: Bool { noteID != nil }
+
+    /// Segundos já tocados, somando os trechos anteriores.
+    var elapsed: TimeInterval {
+        guard index < offsets.count else { return duration }
+        return offsets[index] + (current?.currentTime ?? 0)
+    }
+
+    func play(_ folder: URL, note: String, title: String) {
         stop()
         do {
-            let clips = try Clips.readable(in: folder)
-            issue = clips.damaged ? "Alguns trechos não puderam ser lidos." : nil
-            queue = clips.files
+            let readable = try Clips.readable(in: folder)
+            issue = readable.damaged ? "Alguns trechos não puderam ser lidos." : nil
+            clips = readable.files
+            var total: TimeInterval = 0
+            offsets = clips.map { url in
+                defer { total += Clips.duration([url]) }
+                return total
+            }
+            duration = total
             let session = AVAudioSession.sharedInstance()
-            try session.setCategory(.playback)
+            try session.setCategory(.playback, mode: .spokenAudio)
             try session.setActive(true)
-            advance()
+            noteID = note
+            self.title = title
+            index = 0
+            start(at: 0)
         } catch {
             issue = "Não foi possível reproduzir o áudio."
             stop()
         }
     }
 
-    private func advance() {
-        guard !queue.isEmpty else { stop(); return }
+    private func start(at time: TimeInterval) {
+        guard index < clips.count else { stop(); return }
         do {
-            let player = try AVAudioPlayer(contentsOf: queue.removeFirst())
+            let player = try AVAudioPlayer(contentsOf: clips[index])
             player.delegate = self
+            player.currentTime = time
             current = player
             guard player.play() else { throw Notice("Falha na reprodução.") }
             playing = true
@@ -177,11 +252,37 @@ final class Playback: NSObject, ObservableObject, AVAudioPlayerDelegate {
         }
     }
 
+    func toggle() {
+        guard let current else { return }
+        if current.isPlaying {
+            current.pause()
+            playing = false
+        } else if current.play() {
+            playing = true
+        }
+    }
+
+    /// Salta para uma fração (0…1) do áudio inteiro.
+    func seek(to fraction: Double) {
+        guard active, duration > 0 else { return }
+        let target = max(0, min(duration - 0.05, fraction * duration))
+        let position = offsets.lastIndex(where: { $0 <= target }) ?? 0
+        let resume = playing || current == nil
+        current?.stop()
+        index = position
+        start(at: target - offsets[position])
+        if !resume { current?.pause(); playing = false }
+    }
+
     func stop() {
         current?.stop()
         current = nil
         playing = false
-        queue.removeAll()
+        noteID = nil
+        clips.removeAll()
+        offsets.removeAll()
+        duration = 0
+        index = 0
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
     }
 
@@ -189,7 +290,8 @@ final class Playback: NSObject, ObservableObject, AVAudioPlayerDelegate {
         Task { @MainActor [weak self] in
             guard let self, self.current === player else { return }
             if !flag { self.issue = "Um trecho terminou antes do esperado." }
-            self.advance()
+            self.index += 1
+            self.start(at: 0)
         }
     }
 

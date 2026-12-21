@@ -13,6 +13,7 @@
 		A150000000000000000002BE /* Ledger.swift in Sources */ = {isa = PBXBuildFile; fileRef = A150000000000000000000CA /* Ledger.swift */; };
 		A150000000000000000002BF /* NotaApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = A150000000000000000000CB /* NotaApp.swift */; };
 		A150000000000000000002C0 /* Notebook.swift in Sources */ = {isa = PBXBuildFile; fileRef = A150000000000000000000CC /* Notebook.swift */; };
+		A150000000000000000002F1 /* Export.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1500000000000000000F0E1 /* Export.swift */; };
 		A150000000000000000002C1 /* Recording.swift in Sources */ = {isa = PBXBuildFile; fileRef = A150000000000000000000CD /* Recording.swift */; };
 		A150000000000000000002C2 /* Revision.swift in Sources */ = {isa = PBXBuildFile; fileRef = A150000000000000000000CE /* Revision.swift */; };
 		A150000000000000000002C3 /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A150000000000000000000CF /* SettingsView.swift */; };
@@ -45,6 +46,7 @@
 		A150000000000000000000CA /* Ledger.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Ledger.swift; sourceTree = "<group>"; };
 		A150000000000000000000CB /* NotaApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotaApp.swift; sourceTree = "<group>"; };
 		A150000000000000000000CC /* Notebook.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Notebook.swift; sourceTree = "<group>"; };
+		A1500000000000000000F0E1 /* Export.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Export.swift; sourceTree = "<group>"; };
 		A150000000000000000000CD /* Recording.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Recording.swift; sourceTree = "<group>"; };
 		A150000000000000000000CE /* Revision.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Revision.swift; sourceTree = "<group>"; };
 		A150000000000000000000CF /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
@@ -108,6 +110,7 @@
 				A150000000000000000000CA /* Ledger.swift */,
 				A150000000000000000000CB /* NotaApp.swift */,
 				A150000000000000000000CC /* Notebook.swift */,
+				A1500000000000000000F0E1 /* Export.swift */,
 				A150000000000000000000CD /* Recording.swift */,
 				A150000000000000000000CE /* Revision.swift */,
 				A150000000000000000000CF /* SettingsView.swift */,
@@ -253,6 +256,7 @@
 				A150000000000000000002BE /* Ledger.swift in Sources */,
 				A150000000000000000002BF /* NotaApp.swift in Sources */,
 				A150000000000000000002C0 /* Notebook.swift in Sources */,
+				A150000000000000000002F1 /* Export.swift in Sources */,
 				A150000000000000000002C1 /* Recording.swift in Sources */,
 				A150000000000000000002C2 /* Revision.swift in Sources */,
 				A150000000000000000002C3 /* SettingsView.swift in Sources */,

@@ -19,6 +19,29 @@ Os mesmos recursos do iPhone, em comandos curtos. Cada comando tem um nome em po
 
 O `ID` aceita os oito primeiros caracteres mostrados na lista. O modelo Whisper é escolhido sozinho: `NOTA_WHISPER_MODEL`, ou o melhor `ggml-*.bin` em `~/.local/share/nota-models` ou `~/Library/Application Support/NotaModels` (turbo, depois small, depois base). O resumo usa o Foundation Models do Mac quando estiver pronto e, senão, o llama.cpp com o `.gguf` dessas mesmas pastas (ou `NOTA_SUMMARY_MODEL`). Tudo roda no computador, sem serviço remoto. A gravação usa o ffmpeg (`brew install ffmpeg`); no Mac, o Terminal precisa de permissão de microfone. No Linux, a fonte padrão é o PulseAudio/PipeWire; no Windows, defina `NOTA_MIC` com o nome do microfone. O áudio fica em `audio/` ao lado do banco e nunca é enviado ao VPS.
 
+### Categorias, exportação e acréscimos
+
+```bash
+nota lista -c tarefa            # só tarefas (☐ marca as tarefas na lista)
+nota categoria ID registro      # tarefa, registro ou nenhuma
+nota gravar --nota ID           # grava mais um trecho e soma ao fim da nota
+nota voz arquivo.m4a --nota ID  # o mesmo, a partir de um arquivo
+nota exportar                   # ZIP com uma pasta por nota: nota.md e o áudio
+nota exportar ID ID -o semana.zip
+```
+
+A categoria, a linha-resumo e a data de criação ficam num cabeçalho YAML no início do Markdown
+(`categoria:`, `linha:`, `criada:`), o mesmo usado pelo iPhone e pelo VPS. A lista é ordenada pela criação.
+
+### MCP
+
+`nota mcp` é um servidor MCP local (stdio) com as ferramentas `listar_notas`, `buscar_notas`, `ler_nota`,
+`criar_nota`, `acrescentar_nota`, `definir_categoria` e `sincronizar`. Para usar no Claude Code:
+
+```bash
+claude mcp add --scope user nota -- ~/.local/bin/nota mcp
+```
+
 ## Instalar
 
 Use Python 3.9 ou posterior com SQLite 3.24 ou posterior. Não há pacotes para instalar com pip. No macOS ou Linux, abra a pasta que contém `instalar_cli.py` no terminal.

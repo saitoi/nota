@@ -43,12 +43,12 @@ Revogar impede novas requisições autenticadas. Os dados já baixados permanece
 
 ## Pasta Markdown e histórico
 
-No contêiner, o volume contém `/data/nota.sqlite3` e `/data/markdown/<uuid>.md`. Cada revisão aceita fica no banco. As exclusões removem a cópia do espelho e permanecem no histórico, inclusive seu texto, para evitar perda e permitir a recuperação. Alterações diretas no arquivo Markdown são sobrescritas. A pasta é regenerada ao iniciar o serviço, ou sob demanda com `mirror`. Para obter uma cópia legível, extraia a pasta para um diretório privado novo.
+No contêiner, o volume contém `/data/nota.sqlite3` e o arquivo navegável `/data/notas/AAAA-MM/<AAAA-MM-DD HHhMM - Título>/nota.md`, com as excluídas em `/data/notas/lixeira/`. Cada `nota.md` tem um cabeçalho YAML (título, categoria, linha-resumo, criação, modificação e id). O fuso dos nomes de pasta vem de `NOTA_TZ`. Cada revisão aceita fica no banco, e as exclusões permanecem no histórico, inclusive seu texto. Ao renomear ou excluir uma nota, a pasta inteira é movida, levando junto o que houver além do `nota.md`. Alterações diretas no `nota.md` são sobrescritas. O arquivo é regenerado ao iniciar o serviço, ou sob demanda com `mirror`.
 
 ```sh
 umask 077
 pasta="$(mktemp -d)"
-docker compose cp nota:/data/markdown "$pasta/"
+docker compose cp nota:/data/notas "$pasta/"
 ```
 
 ## Backup e restauração
@@ -64,6 +64,6 @@ docker compose cp "nota:/data/$nome" "./backups/$nome"
 python3 nota_server.py --data "./backups/teste-$nome" restore "./backups/$nome"
 ```
 
-Confirme as notas em `./backups/teste-.../markdown`. O comando de restauração recusa destinos não vazios. Para recuperação real, preserve os dados atuais, pare o serviço e monte o diretório recém-restaurado em `/data` com acesso pelo UID 10001, em vez de sobrescrever o original. Reemita os tokens após restaurar e compare as cópias dos aparelhos antes de reconectar. Se o backup for antigo, salve as edições mais recentes dos clientes à parte e reconcilie os históricos manualmente antes de usar um banco local novo. Nunca apague o único banco com edições pendentes.
+Confirme as notas em `./backups/teste-.../notas`. O comando de restauração recusa destinos não vazios. Para recuperação real, preserve os dados atuais, pare o serviço e monte o diretório recém-restaurado em `/data` com acesso pelo UID 10001, em vez de sobrescrever o original. Reemita os tokens após restaurar e compare as cópias dos aparelhos antes de reconectar. Se o backup for antigo, salve as edições mais recentes dos clientes à parte e reconcilie os históricos manualmente antes de usar um banco local novo. Nunca apague o único banco com edições pendentes.
 
 As cópias em `/data` e o ensaio de restauração ocupam espaço. Aplique sua política de retenção depois de testar as cópias externas. A configuração não remove o histórico automaticamente.

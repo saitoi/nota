@@ -124,3 +124,36 @@ Assinatura automática com a equipe pessoal. A suíte XCTest rodou no aparelho, 
 - Whisper: idioma `pt` (o Whisper não distingue variantes regionais), com prompt inicial em português do Brasil, que puxa grafia e pontuação brasileiras. O reconhecedor da Apple, usado como alternativa, roda em `pt-BR`.
 - CLI: comandos rápidos (`nota gravar`, `nota voz`, `nota nova`, `nota ver`, `nota ouvir`, `nota resumir`), com escolha automática do modelo, detecção de silêncio igual à do iPhone e resumo aplicado direto. 31 testes passam.
 - VPS: servidor em produção em `https://notas.example.com`, atrás do Caddy existente, com backup diário. O Mac está conectado. Detalhes em [server/vps/README.md](../server/vps/README.md).
+
+## Terceira rodada: features ditadas nas notas (21/12/2026)
+
+As notas do iPhone foram sincronizadas com o VPS (10 notas). Oito delas pediam features, implementadas aqui:
+
+- **Sincronização no iPhone sem digitar token**: em builds de desenvolvimento, o app lê
+  `tmp/nota-sync-setup.json` deixado no contêiner por `devicectl device copy to`, guarda o token nas
+  Chaves e apaga o arquivo. O token vai do servidor ao iPhone sem passar pela tela.
+- **Categorias e linha-resumo**: cabeçalho YAML no início do Markdown (`categoria`, `linha`, `criada`),
+  compatível com o protocolo v1. O resumo local gera os três; notas antigas são classificadas no
+  aparelho, uma de cada vez. A lista tem filtro Todas/Tarefas/Registros e é ordenada pela criação.
+- **Hora à direita de cada nota** e **uma linha de resumo** na lista.
+- **Áudio que continua tocando** fora da nota, com barra no topo (pausar, arrastar para avançar, parar);
+  some no fim do áudio.
+- **Acrescentar por voz** (`mic.badge.plus` na nota): o trecho novo vai ao fim da transcrição e os
+  itens novos ao fim do resumo, sem reescrever o que foi marcado ou editado.
+- **Selecionar e exportar**: toque longo › Selecionar (ou ••• › Selecionar e exportar). ZIP com uma
+  pasta por nota: `nota.md`, `audio.m4a` e `imagens/`.
+- **Imagens**: menu da nota › Adicionar imagem. JPEG até 2048 px na pasta da nota, referenciado em
+  Markdown (`![](imagens/x.jpg)`). Ainda não sincroniza (ver abaixo).
+- **Ícone novo**: barras de voz que viram linhas de texto, com o ponto final laranja
+  (`ios/tools/icone.swift`), com variante escura.
+- **VPS navegável**: `/var/lib/nota/notas/AAAA-MM/<data - título>/nota.md`, excluídas em `lixeira/`.
+- **CLI**: `nota lista -c tarefa`, `nota categoria`, `nota gravar --nota ID`, `nota exportar`, `nota mcp`.
+- **Renovação semanal da assinatura**: `ios/tools/renovar.sh` reinstala o app quando faltam menos de
+  3 dias para o perfil gratuito vencer; `ios/tools/instalar_renovacao.sh` agenda isso todo dia às 12h
+  (launchd `pessoal.nota.renovar`, registro em `~/Library/Logs/nota-renovar.log`).
+
+Ficaram de fora, por decisão do titular: envio de áudio e imagens ao VPS (o protocolo atual só leva
+texto, e o projeto foi definido sem envio de áudio) e a versão Android.
+
+Validação: iOS 35 testes (1 pulado), CLI 35, servidor 15. App instalado no iPhone 17; classificação
+no aparelho e sincronização conferidas pela CLI do Mac.

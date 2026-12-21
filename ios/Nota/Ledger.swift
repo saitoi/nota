@@ -113,7 +113,11 @@ final class Ledger {
         }
     }
 
+    /// Pasta da nota: trechos de áudio "parte-*.caf", o acréscimo em gravação e as imagens.
     func audioDirectory(_ id: String) -> URL { root.appendingPathComponent(id, isDirectory: true) }
+    /// Trechos de um acréscimo por voz, ainda não transcritos.
+    func additionDirectory(_ id: String) -> URL { audioDirectory(id).appendingPathComponent("acrescimo", isDirectory: true) }
+    func imagesDirectory(_ id: String) -> URL { audioDirectory(id).appendingPathComponent("imagens", isDirectory: true) }
 
     /// Marca capturas e transcrições interrompidas. Devolve as notas cuja transcrição
     /// pode ser retomada automaticamente (no máximo duas tentativas, para evitar repetir uma falha).

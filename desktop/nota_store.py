@@ -50,8 +50,9 @@ def check_text(title, body, code=1):
 
 
 def summary(note):
+    from nota_meta import content
     title = note["title"].strip() or next(
-        (line.strip().lstrip("#").strip() for line in note["body"].splitlines() if line.strip()),
+        (line.strip().lstrip("#").strip() for line in content(note["body"]).splitlines() if line.strip()),
         "")
     title = title or "Sem título"
     if note["conflictOf"]:

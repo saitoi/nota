@@ -10,6 +10,9 @@ services:
     restart: unless-stopped
     network_mode: host
     command: ["serve", "--production", "--listen", "127.0.0.1", "--port", "8787"]
+    environment:
+      # Fuso dos nomes de pasta em /var/lib/nota/notas.
+      NOTA_TZ: America/Sao_Paulo
     read_only: true
     security_opt: ["no-new-privileges:true"]
     cap_drop: ["ALL"]

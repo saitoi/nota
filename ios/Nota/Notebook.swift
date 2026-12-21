@@ -21,6 +21,12 @@ final class Notebook: ObservableObject {
     @Published private(set) var toast: String?
     private var toastTask: Task<Void, Never>?
     @Published var permissionDenied = false
+    /// A gravação em curso acrescenta fala a uma nota existente.
+    @Published private(set) var appending = false
+    /// Notas com acréscimo por voz sendo transcrito.
+    @Published private(set) var adding = Set<String>()
+    let player = Playback()
+    private var classifying = false
 
     private let network = NWPathMonitor()
     private var recorder: Recorder?
@@ -71,6 +77,7 @@ final class Notebook: ObservableObject {
                         if let day = calendar.date(byAdding: .day, value: -daysAgo, to: Date()),
                            let timestamp = calendar.date(bySettingHour: hour, minute: 25, second: 0, of: day) {
                             $0.modified = timestamp
+                            $0.created = timestamp
                         }
                     }
                 }
@@ -171,8 +178,64 @@ final class Notebook: ObservableObject {
 
     func foreground() {
         active = true
+        #if DEBUG
+        provision()
+        #endif
         sync()
+        classifyPending()
     }
+
+    /// Notas sem categoria ou sem linha-resumo ganham as duas, uma de cada vez, no aparelho.
+    func classifyPending() {
+        guard !classifying, Reviewer.unavailable == nil else { return }
+        let waiting = notes.values.filter { note in
+            !note.deleted && note.conflict == nil && note.voice?.state != .processing &&
+                note.voice?.state != .recording && recordingID != note.id &&
+                (note.meta.category == nil || note.meta.line == nil) &&
+                !note.summarySource.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+                !summarizing.contains(note.id)
+        }.sorted { $0.modified > $1.modified }
+        guard !waiting.isEmpty else { return }
+        classifying = true
+        Task {
+            defer { classifying = false }
+            for note in waiting {
+                guard active else { return }
+                guard let meta = try? await Summarizer.classify(note.summarySource) else { continue }
+                guard let current = notes[note.id], current.version == note.version else { continue }
+                edit(note.id, archive: false) { value in
+                    value.set { existing in
+                        existing.category = existing.category ?? meta.category
+                        existing.line = existing.line ?? meta.line
+                    }
+                }
+            }
+        }
+    }
+
+    func setCategory(_ category: NoteCategory?, of id: String) {
+        guard notes[id]?.category != category else { return }
+        edit(id) { $0.set { $0.category = category?.rawValue } }
+    }
+
+    #if DEBUG
+    /// Só em builds de desenvolvimento: lê uma configuração de sincronização deixada no contêiner do app
+    /// pelo Mac (`devicectl device copy to`), guarda o token nas Chaves e apaga o arquivo na hora.
+    /// Assim o token vai direto do servidor para o iPhone, sem passar pela tela nem pela área de transferência.
+    private func provision() {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("nota-sync-setup.json")
+        guard let data = try? Data(contentsOf: file) else { return }
+        try? FileManager.default.removeItem(at: file)
+        struct Setup: Decodable { let origin: String; let token: String }
+        guard let setup = try? JSONDecoder().decode(Setup.self, from: data) else {
+            show("A configuração de sincronização recebida é inválida.")
+            return
+        }
+        if configure(origin: setup.origin, token: setup.token, enabled: true, review: settings.automaticReview) {
+            show("Sincronização configurada.")
+        }
+    }
+    #endif
 
     func background() {
         active = false
@@ -243,8 +306,9 @@ final class Notebook: ObservableObject {
         return success
     }
 
-    func begin() async {
+    func begin(appendingTo target: String? = nil) async {
         guard !requestingMic, recordingID == nil, let ledger else { return }
+        player.stop()
         requestingMic = true
         defer { requestingMic = false }
         guard await AVAudioApplication.requestRecordPermission() else { permissionDenied = true; return }
@@ -252,6 +316,24 @@ final class Notebook: ObservableObject {
         do {
             let space = try ledger.root.resourceValues(forKeys: [.volumeAvailableCapacityKey])
             if let bytes = space.volumeAvailableCapacity, bytes < 8_000_000 { throw Notice.storage }
+            if let target {
+                guard let note = notes[target], !note.deleted, note.voice?.state != .processing,
+                      note.voice?.state != .recording, !adding.contains(target) else { return }
+                // Sobras de um acréscimo interrompido entram na gravação principal antes do novo.
+                try Clips.merge(from: ledger.additionDirectory(target), into: ledger.audioDirectory(target))
+                let input = Recorder()
+                try input.start(in: ledger.additionDirectory(target)) { [weak self] in
+                    Task { @MainActor [weak self] in
+                        guard let self, self.recordingID == target else { return }
+                        self.stop(interruption: "Não foi possível continuar gravando.")
+                    }
+                }
+                recorder = input
+                started = Date()
+                appending = true
+                recordingID = target
+                return
+            }
             let note = try ledger.create(voice: true)
             let input = Recorder()
             do {
@@ -287,6 +369,17 @@ final class Notebook: ObservableObject {
         recorder?.stop()
         recorder = nil
         recordingID = nil
+        if appending {
+            appending = false
+            guard let ledger else { return }
+            if cancel {
+                try? FileManager.default.removeItem(at: ledger.additionDirectory(id))
+            } else {
+                if let interruption { show(interruption + " Transcrevendo o que foi gravado.") }
+                transcribeAddition(id)
+            }
+            return
+        }
         if cancel {
             perform { db in
                 try db.update(id) {
@@ -351,20 +444,95 @@ final class Notebook: ObservableObject {
         }
     }
 
+    /// Transcreve só o acréscimo, soma o texto ao fim da transcrição e os itens novos ao fim do resumo.
+    func transcribeAddition(_ id: String) {
+        guard let ledger, notes[id] != nil, !adding.contains(id) else { return }
+        let folder = ledger.additionDirectory(id)
+        adding.insert(id)
+        let grant = BackgroundGrant("Acrescentar à nota")
+        Task {
+            defer {
+                adding.remove(id)
+                grant.end()
+            }
+            do {
+                let transcription = try await LocalSpeech.transcribe(folder)
+                try Clips.merge(from: folder, into: ledger.audioDirectory(id))
+                let summarized = notes[id].flatMap { SummarizedBody($0.body) }
+                edit(id) { note in
+                    if note.voice == nil { note.voice = Voice(state: .ready, confirmed: true) }
+                    note.append(transcript: transcription.text)
+                }
+                show("Acrescentado à nota.")
+                if let summarized {
+                    if let items = try? await Summarizer.addition(transcription.text, current: summarized.summary),
+                       !items.isEmpty {
+                        edit(id, archive: false) { $0.append(summary: items) }
+                    }
+                } else {
+                    summarize(id)
+                }
+            } catch {
+                if (error as? Notice)?.noSpeech == true {
+                    try? FileManager.default.removeItem(at: folder)
+                    return
+                }
+                // O áudio fica guardado junto da nota; o texto existente não muda.
+                try? Clips.merge(from: folder, into: ledger.audioDirectory(id))
+                show((error as? Notice)?.message ?? "Não foi possível transcrever o acréscimo. O áudio foi guardado.")
+            }
+        }
+    }
+
+    /// Guarda a imagem em JPEG na pasta da nota e insere a referência Markdown no fim do texto exibido.
+    func addImage(_ data: Data, to id: String, inTranscript: Bool) {
+        guard let ledger, let note = notes[id], !note.deleted else { return }
+        do {
+            guard let image = UIImage(data: data) else { throw Notice("Imagem ilegível.") }
+            let longest = max(image.size.width, image.size.height)
+            let scale = longest > 2048 ? 2048 / longest : 1
+            let size = CGSize(width: image.size.width * scale, height: image.size.height * scale)
+            let format = UIGraphicsImageRendererFormat.default()
+            format.scale = 1
+            let resized = UIGraphicsImageRenderer(size: size, format: format).image { _ in
+                image.draw(in: CGRect(origin: .zero, size: size))
+            }
+            guard let jpeg = resized.jpegData(compressionQuality: 0.82) else { throw Notice("Imagem ilegível.") }
+            let folder = ledger.imagesDirectory(id)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true,
+                                                    attributes: [.protectionKey: FileProtectionType.complete])
+            let name = String(newID().prefix(8)) + ".jpg"
+            try jpeg.write(to: folder.appendingPathComponent(name), options: [.atomic, .completeFileProtection])
+            let reference = "![](imagens/\(name))"
+            edit(id) { note in
+                if var parts = SummarizedBody(note.body) {
+                    if inTranscript { parts.transcript += "\n\n" + reference }
+                    else { parts.summary += "\n\n" + reference }
+                    note.body = parts.markdown
+                } else {
+                    let current = note.content.trimmingCharacters(in: .whitespacesAndNewlines)
+                    note.body = note.meta.join(current.isEmpty ? reference : current + "\n\n" + reference)
+                }
+            }
+        } catch {
+            alert = (error as? Notice)?.message ?? "Não foi possível guardar a imagem."
+        }
+    }
+
     func review(_ id: String) {
-        guard let note = notes[id], !note.body.isEmpty, note.review == nil, !reviewing.contains(id) else { return }
+        guard let note = notes[id], !note.content.isEmpty, note.review == nil, !reviewing.contains(id) else { return }
         reviewing.insert(id)
         reviewIssues[id] = nil
         Task {
             defer { reviewing.remove(id) }
             do {
-                let revised = try await Reviewer.suggest(note.body)
-                if revised == note.body {
+                let revised = try await Reviewer.suggest(note.content)
+                if revised == note.content {
                     reviewIssues[id] = "O revisor não sugeriu mudanças."
                 } else {
                     perform { db in
                         try db.update(id) { current in
-                            current.review = Review(source: note.body, version: note.version, suggestion: revised)
+                            current.review = Review(source: note.content, version: note.version, suggestion: revised)
                         }
                     }
                 }
@@ -409,10 +577,13 @@ final class Notebook: ObservableObject {
 
     func discardAudio(_ id: String) {
         guard let voice = notes[id]?.voice, voice.state != .processing, recordingID != id else { return }
+        if player.noteID == id { player.stop() }
         perform { db in
+            // Só os trechos de áudio; as imagens da nota ficam.
             let directory = db.audioDirectory(id)
             if FileManager.default.fileExists(atPath: directory.path) {
-                try FileManager.default.removeItem(at: directory)
+                for clip in try Clips.files(in: directory) { try FileManager.default.removeItem(at: clip) }
+                try? FileManager.default.removeItem(at: db.additionDirectory(id))
             }
             try db.update(id) {
                 $0.voice?.state = .removed

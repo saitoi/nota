@@ -71,8 +71,103 @@ struct NoteSummary: Codable, Equatable {
     let version: Int
     let title: String
     let text: String
+    var line: String?
+    var category: String?
 
-    var markdown: String { SummarizedBody(summary: text, transcript: source).markdown }
+    var meta: NoteMeta { NoteMeta(category: category, line: line) }
+    var markdown: String { SummarizedBody(summary: text, transcript: source, meta: meta).markdown }
+}
+
+/// Categorias das notas. O texto fica no cabeçalho YAML ("categoria: tarefa"), então novas
+/// categorias podem surgir sem mudar o protocolo de sincronização.
+enum NoteCategory: String, CaseIterable, Identifiable {
+    case tarefa, registro
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .tarefa: return "Tarefas"
+        case .registro: return "Registros"
+        }
+    }
+    var symbol: String {
+        switch self {
+        case .tarefa: return "checklist"
+        case .registro: return "bookmark"
+        }
+    }
+}
+
+/// Cabeçalho YAML simples no início do Markdown:
+///
+///     ---
+///     categoria: tarefa
+///     linha: Pendências para amanhã
+///     ---
+///
+/// Fica no corpo da nota, então viaja pelo protocolo v1 sem mudanças e abre em qualquer editor Markdown.
+struct NoteMeta: Equatable {
+    var category: String?
+    var line: String?
+    /// Momento da criação em ISO 8601, para que a data real acompanhe a nota entre aparelhos.
+    var created: String?
+    /// Linhas desconhecidas são preservadas como estão.
+    var extra = [String]()
+
+    init(category: String? = nil, line: String? = nil, created: String? = nil) {
+        self.category = Self.clean(category)
+        self.line = Self.clean(line)
+        self.created = Self.clean(created)
+    }
+
+    var date: Date? { created.flatMap { try? Date($0, strategy: .iso8601) } }
+
+    private static func clean(_ value: String?) -> String? {
+        let text = (value ?? "").replacingOccurrences(of: "\n", with: " ")
+            .split(whereSeparator: { $0.isNewline }).joined(separator: " ")
+            .trimmingCharacters(in: .whitespaces)
+        return text.isEmpty ? nil : text
+    }
+
+    var isEmpty: Bool { category == nil && line == nil && created == nil && extra.isEmpty }
+    var kind: NoteCategory? { category.flatMap { NoteCategory(rawValue: $0.lowercased()) } }
+
+    static func split(_ body: String) -> (meta: NoteMeta, rest: String) {
+        guard body.hasPrefix("---\n") else { return (NoteMeta(), body) }
+        let after = body.dropFirst(4)
+        let end: Range<Substring.Index>
+        if let range = after.range(of: "\n---\n") { end = range }
+        else if after.hasSuffix("\n---") { end = after.index(after.endIndex, offsetBy: -4)..<after.endIndex }
+        else { return (NoteMeta(), body) }
+        var meta = NoteMeta()
+        for raw in after[..<end.lowerBound].split(separator: "\n", omittingEmptySubsequences: false) {
+            let line = String(raw)
+            guard let colon = line.firstIndex(of: ":") else {
+                if !line.trimmingCharacters(in: .whitespaces).isEmpty { meta.extra.append(line) }
+                continue
+            }
+            let key = line[..<colon].trimmingCharacters(in: .whitespaces).lowercased()
+            let value = line[line.index(after: colon)...].trimmingCharacters(in: .whitespaces)
+            switch key {
+            case "categoria": meta.category = clean(value)
+            case "linha": meta.line = clean(value)
+            case "criada": meta.created = clean(value)
+            default: meta.extra.append(line)
+            }
+        }
+        var rest = after[end.upperBound...]
+        if rest.hasPrefix("\n") { rest = rest.dropFirst() }
+        return (meta, String(rest))
+    }
+
+    func join(_ rest: String) -> String {
+        guard !isEmpty else { return rest }
+        var lines = [String]()
+        if let category { lines.append("categoria: " + category) }
+        if let line { lines.append("linha: " + line) }
+        if let created { lines.append("criada: " + created) }
+        lines += extra
+        return "---\n" + lines.joined(separator: "\n") + "\n---\n\n" + rest
+    }
 }
 
 /// Corpo de uma nota com resumo aceito: "## Resumo" seguido de "## Transcrição".
@@ -82,21 +177,25 @@ struct SummarizedBody: Equatable {
     private static let divider = "\n\n## Transcrição\n\n"
     var summary: String
     var transcript: String
+    var meta = NoteMeta()
 
-    init(summary: String, transcript: String) {
+    init(summary: String, transcript: String, meta: NoteMeta = NoteMeta()) {
         self.summary = summary
         self.transcript = transcript
+        self.meta = meta
     }
 
     init?(_ body: String) {
-        guard body.hasPrefix(Self.head) else { return nil }
-        let rest = body.dropFirst(Self.head.count)
+        let (meta, content) = NoteMeta.split(body)
+        guard content.hasPrefix(Self.head) else { return nil }
+        let rest = content.dropFirst(Self.head.count)
         guard let range = rest.range(of: Self.divider) else { return nil }
         summary = String(rest[..<range.lowerBound])
         transcript = String(rest[range.upperBound...])
+        self.meta = meta
     }
 
-    var markdown: String { Self.head + summary + Self.divider + transcript }
+    var markdown: String { meta.join(Self.head + summary + Self.divider + transcript) }
 }
 
 enum SummaryCheck {
@@ -121,16 +220,17 @@ struct NoteDay: Identifiable {
     var notes: [Note]
 
     static func grouped(_ notes: [Note], calendar: Calendar = .autoupdatingCurrent) -> [NoteDay] {
+        // Pela criação: editar, resumir ou classificar uma nota não muda o lugar dela na lista.
         let ordered = notes.sorted {
-            $0.modified == $1.modified ? $0.id < $1.id : $0.modified > $1.modified
+            $0.date == $1.date ? $0.id < $1.id : $0.date > $1.date
         }
         var days = [NoteDay]()
         for note in ordered {
-            let day = calendar.startOfDay(for: note.modified)
+            let day = calendar.startOfDay(for: note.date)
             if days.last?.id == day {
                 days[days.count - 1].notes.append(note)
             } else {
-                days.append(NoteDay(id: day, latest: note.modified, notes: [note]))
+                days.append(NoteDay(id: day, latest: note.date, notes: [note]))
             }
         }
         return days
@@ -188,9 +288,18 @@ struct Note: Identifiable, Codable {
         if let first = lines.first { return first }
         return voice == nil ? "Sem título" : "Nota de voz"
     }
+    var meta: NoteMeta { NoteMeta.split(body).meta }
+    /// Corpo sem o cabeçalho YAML.
+    var content: String { NoteMeta.split(body).rest }
+    var category: NoteCategory? { meta.kind }
+    /// Data da nota na lista: a criação registrada no cabeçalho ou, sem ela, a criação local.
+    var date: Date { meta.date ?? created }
+    /// Linha que resume a nota na lista: a síntese gerada ou, sem ela, a primeira linha útil.
+    var gist: String? { meta.line ?? preview }
+
     /// Linhas úteis para a lista: no resumo aceito, começa pelo resumo; marcadores de título Markdown são omitidos.
     var lines: [String] {
-        let text = SummarizedBody(body).map { $0.summary + "\n" + $0.transcript } ?? body
+        let text = SummarizedBody(body).map { $0.summary + "\n" + $0.transcript } ?? content
         return text.prefix(1600).split(whereSeparator: { $0.isNewline })
             .map { line -> String in
                 var value = String(line).trimmingCharacters(in: .whitespaces)
@@ -203,7 +312,7 @@ struct Note: Identifiable, Codable {
                 }
                 return value
             }
-            .filter { !$0.isEmpty }
+            .filter { !$0.isEmpty && !$0.hasPrefix("![") }
     }
     var preview: String? {
         lines.dropFirst(title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? 1 : 0).first
@@ -219,7 +328,40 @@ struct Note: Identifiable, Codable {
     }
 
     /// Texto que serve de fonte para o resumo: a transcrição de uma nota já resumida, ou o corpo inteiro.
-    var summarySource: String { SummarizedBody(body)?.transcript ?? body }
+    var summarySource: String { SummarizedBody(body)?.transcript ?? content }
+
+    /// Acrescenta um novo trecho ditado ao fim da transcrição (ou do texto), sem reescrever o que já existe.
+    mutating func append(transcript addition: String) {
+        let text = addition.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return }
+        if var parts = SummarizedBody(body) {
+            parts.transcript = parts.transcript.trimmingCharacters(in: .whitespacesAndNewlines) + "\n\n" + text
+            body = parts.markdown
+        } else {
+            let current = content.trimmingCharacters(in: .whitespacesAndNewlines)
+            body = meta.join(current.isEmpty ? text : current + "\n\n" + text)
+        }
+    }
+
+    /// Acrescenta itens ao fim do resumo, preservando o que foi marcado ou editado.
+    mutating func append(summary items: String) {
+        let text = items.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty, var parts = SummarizedBody(body) else { return }
+        let lines = text.split(whereSeparator: { $0.isNewline }).map { line -> String in
+            let value = line.trimmingCharacters(in: .whitespaces)
+            return value.hasPrefix("- ") || value.hasPrefix("* ") ? value : "- " + value
+        }
+        parts.summary = parts.summary.trimmingCharacters(in: .whitespacesAndNewlines) + "\n" + lines.joined(separator: "\n")
+        body = parts.markdown
+    }
+
+    /// Troca a categoria e a linha-resumo sem tocar no texto.
+    mutating func set(meta change: (inout NoteMeta) -> Void) {
+        var (value, rest) = NoteMeta.split(body)
+        change(&value)
+        if !value.isEmpty, value.created == nil { value.created = created.formatted(.iso8601) }
+        body = value.join(rest)
+    }
 
     /// Aplica o resumo se a nota não mudou desde a geração; o título do usuário é preservado.
     mutating func apply(summary proposal: NoteSummary) throws {
@@ -227,7 +369,12 @@ struct Note: Identifiable, Codable {
             throw Notice("A nota mudou. Gere um novo resumo para preservar suas edições.")
         }
         if title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { title = proposal.title }
-        body = proposal.markdown
+        // A categoria escolhida pela pessoa prevalece; a linha-resumo acompanha o novo resumo.
+        var meta = self.meta
+        meta.category = meta.category ?? proposal.meta.category
+        meta.line = proposal.meta.line ?? meta.line
+        meta.created = meta.created ?? created.formatted(.iso8601)
+        body = SummarizedBody(summary: proposal.text, transcript: proposal.source, meta: meta).markdown
         summary = nil
         changed()
     }
@@ -331,6 +478,8 @@ enum MarkdownBlock: Equatable {
     /// Tarefa "- [ ]" ou "- [x]"; `line` é o índice da linha no texto, para marcar e desmarcar.
     case task(Int, Bool, String, line: Int)
     case paragraph(String)
+    /// Imagem "![descrição](imagens/arquivo.jpg)" numa linha própria.
+    case image(String, String)
     case space
 
     static func parse(_ text: String) -> [MarkdownBlock] {
@@ -343,6 +492,15 @@ enum MarkdownBlock: Equatable {
             if line.isEmpty {
                 if let last = blocks.last, last != .space { blocks.append(.space) }
                 continue
+            }
+            if line.hasPrefix("!["), line.hasSuffix(")"), let middle = line.range(of: "]("),
+               middle.lowerBound > line.index(line.startIndex, offsetBy: 1) {
+                let alt = String(line[line.index(line.startIndex, offsetBy: 2)..<middle.lowerBound])
+                let path = String(line[middle.upperBound..<line.index(before: line.endIndex)])
+                if !path.isEmpty, !path.contains("://") {
+                    blocks.append(.image(alt, path))
+                    continue
+                }
             }
             if line.hasPrefix("#") {
                 let hashes = line.prefix { $0 == "#" }.count

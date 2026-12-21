@@ -20,9 +20,14 @@ def audio_folder():
 
 
 def audio_file(note_id):
-    for path in sorted(audio_folder().glob(note_id + ".*")):
+    for path in audio_files(note_id):
         return path
     return None
+
+
+def audio_files(note_id):
+    """Áudio da nota e dos acréscimos, em ordem de gravação."""
+    return sorted(audio_folder().glob(note_id + ".*")) + sorted(audio_folder().glob(note_id + "-*.*"))
 
 
 def microphone():
@@ -96,16 +101,18 @@ def stop(process):
 
 
 def play(note_id):
-    path = audio_file(note_id)
-    if path is None:
+    paths = audio_files(note_id)
+    if not paths:
         raise Problem("Esta nota não tem áudio neste computador.")
     for player in (["afplay"], ["ffplay", "-nodisp", "-autoexit", "-loglevel", "error"], ["aplay", "-q"]):
         if shutil.which(player[0]):
             try:
-                subprocess.run(player + [str(path)], stdin=subprocess.DEVNULL)
+                for path in paths:
+                    subprocess.run(player + [str(path)], stdin=subprocess.DEVNULL)
             except KeyboardInterrupt:
                 pass
             return
+    path = paths[0]
     raise Problem(f"Nenhum reprodutor encontrado. O áudio está em {path}.")
 
 
@@ -130,14 +137,12 @@ def summarize(store, note_id, quiet=False):
     note = store.find(note_id)
     if note["deleted"] or note["conflictOf"]:
         raise Problem("Restaure a nota ou resolva o conflito antes de resumir.", 3)
-    head, divider = "## Resumo\n\n", "\n\n## Transcrição\n\n"
-    source = note["body"]
-    if source.startswith(head) and divider in source:
-        source = source.split(divider, 1)[1]
+    import nota_meta
+    source = nota_meta.source(note["body"])
     problem = Problem("Nenhum motor de resumo local disponível. Veja docs/Modelos-locais.md.", 2)
     for backend, model in engines():
         try:
-            title, text = generate(source, backend, model)
+            title, text, line, category = generate(source, backend, model, details=True)
             break
         except Problem as exc:
             problem = exc
@@ -149,8 +154,52 @@ def summarize(store, note_id, quiet=False):
         current = store.find(note_id)
         if current["version"] != note["version"]:
             raise Problem("A nota mudou durante o resumo. Gere de novo com ‘nota resumir’.", 3)
-        body = head + text + divider + source
+        pairs = dict(nota_meta.split(current["body"])[0])
+        body = nota_meta.join(list(nota_meta.split(current["body"])[0]), nota_meta.HEAD + text + nota_meta.DIVIDER + source)
+        # A categoria escolhida pela pessoa prevalece; a linha-resumo acompanha o novo resumo.
+        body = nota_meta.update(body, created=nota_meta.stamp(nota_meta.created(current)),
+                                categoria=pairs.get("categoria") or category, linha=line or pairs.get("linha"))
         return store._save(dict(current, title=current["title"].strip() or title, body=body), "local", True)
+
+
+def append(store, note_id, audio):
+    """Acrescenta um trecho falado ao fim da nota e os itens novos ao fim do resumo."""
+    import nota_meta
+    from nota_summary import generate
+    from nota_voice import NoSpeech, transcribe
+    note = store.find(note_id)
+    if note["deleted"] or note["conflictOf"]:
+        raise Problem("Restaure a nota ou resolva o conflito antes de acrescentar.", 3)
+    try:
+        text = transcribe(audio).strip()
+    except NoSpeech:
+        return None
+    items = None
+    if nota_meta.parts(note["body"]):
+        print("Resumindo o trecho novo…", file=sys.stderr)
+        for backend, model in engines():
+            try:
+                items = generate(text, backend, model)[1]
+                break
+            except Problem:
+                continue
+    with store.write():
+        current = store.find(note_id)
+        pairs, rest = nota_meta.split(current["body"])
+        found = nota_meta.parts(current["body"])
+        if found:
+            summary, transcript = found
+            if items:
+                summary = summary.rstrip() + "\n" + nota_meta.bullets(items)
+            rest = nota_meta.HEAD + summary + nota_meta.DIVIDER + transcript.rstrip() + "\n\n" + text
+        else:
+            rest = (rest.rstrip() + "\n\n" + text) if rest.strip() else text
+        saved = store._save(dict(current, body=nota_meta.join(pairs, rest)), "local", True)
+    target = audio_folder() / f"{note_id}-{int(time.time())}{audio.suffix or '.wav'}"
+    shutil.copy2(audio, target)
+    if not found:
+        return summarize(store, note_id, quiet=True)
+    return saved
 
 
 def voice(store, audio, keep=True, title=""):

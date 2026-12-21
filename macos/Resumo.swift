@@ -2,11 +2,21 @@ import Foundation
 import FoundationModels
 
 @Generable
+enum SummaryCategory {
+    case tarefa
+    case registro
+}
+
+@Generable
 struct SummaryResponse {
     @Guide(description: "Título breve em português brasileiro, fiel ao conteúdo.")
     var title: String
-    @Guide(description: "Resumo fiel em português brasileiro, preservando negações, incertezas, nomes, valores e prazos relevantes.")
+    @Guide(description: "Resumo fiel em português brasileiro, preservando negações, incertezas, nomes, valores e prazos relevantes. Com vários itens ou tarefas, use uma lista com '- ' no início de cada linha.")
     var text: String
+    @Guide(description: "Uma única frase curta, com no máximo 80 caracteres, que sintetiza a nota inteira.")
+    var line: String
+    @Guide(description: "tarefa quando a nota traz principalmente coisas a fazer ou pendências; registro quando é relato, ideia, recordação ou anotação.")
+    var category: SummaryCategory
 }
 
 @main
@@ -26,7 +36,10 @@ struct LocalSummary {
                 Não acrescente fatos. Preserve negações, dúvidas e dados relevantes.
                 """)
             let result = try await session.respond(to: text, generating: SummaryResponse.self)
-            let output = try JSONSerialization.data(withJSONObject: ["title": result.content.title, "text": result.content.text])
+            let category = result.content.category == .tarefa ? "tarefa" : "registro"
+            let output = try JSONSerialization.data(withJSONObject: [
+                "title": result.content.title, "text": result.content.text,
+                "line": result.content.line, "category": category])
             FileHandle.standardOutput.write(output)
         } catch {
             FileHandle.standardError.write(Data("O modelo local não está pronto ou não concluiu o resumo.\n".utf8))

@@ -60,6 +60,7 @@ def parse(argv):
         if name == "search":
             sub.add_argument("query", metavar="TEXTO")
         sub.add_argument("--trash", action="store_true", help="consultar apenas a lixeira")
+        sub.add_argument("--categoria", "-c", choices=["tarefa", "registro"], help="só notas desta categoria")
     for name, desc in (("new", "criar pelo editor ou entrada padrão"),
                        ("edit", "editar pelo editor ou com --stdin")):
         sub = command(name, desc, name == "edit")
@@ -71,10 +72,19 @@ def parse(argv):
         modes.add_argument("--editor", action="store_true", help="abrir VISUAL ou EDITOR")
     sub = command("show", "mostrar o texto da nota", True)
     sub.add_argument("--transcricao", action="store_true", help="mostrar só a transcrição de uma nota resumida")
-    command("gravar", "gravar pelo microfone, transcrever, resumir e salvar")
+    sub = command("gravar", "gravar pelo microfone, transcrever, resumir e salvar")
+    sub.add_argument("--nota", "-n", metavar="ID", help="acrescentar a gravação ao fim desta nota")
     sub = command("audio", "transcrever um arquivo de áudio, resumir e salvar")
     sub.add_argument("file", type=Path, metavar="ARQUIVO")
     sub.add_argument("--title", "-t", default="", metavar="TÍTULO")
+    sub.add_argument("--nota", "-n", metavar="ID", help="acrescentar o áudio ao fim desta nota")
+    sub = command("categoria", "definir a categoria de uma nota", True)
+    sub.add_argument("valor", choices=["tarefa", "registro", "nenhuma"], metavar="tarefa|registro|nenhuma")
+    sub = command("exportar", "exportar notas num ZIP: uma pasta por nota com nota.md e o áudio")
+    sub.add_argument("ids", nargs="*", metavar="ID", help="notas a exportar (padrão: todas)")
+    sub.add_argument("--categoria", "-c", choices=["tarefa", "registro"], help="só notas desta categoria")
+    sub.add_argument("-o", "--output", metavar="ARQUIVO.zip", type=Path)
+    command("mcp", "servidor MCP local (stdio) para assistentes lerem e escreverem notas")
     command("ouvir", "ouvir o áudio de uma nota gravada neste computador", True)
     command("resumir", "gerar título e resumo locais e aplicar", True)
     sub = command("summarize", "gerar e conferir um título e resumo locais", True)
@@ -125,7 +135,7 @@ def parse(argv):
 ALIASES = {"list": ["lista", "ls"], "search": ["buscar", "busca"], "new": ["nova", "escrever"],
            "show": ["ver"], "edit": ["editar"], "delete": ["apagar", "rm"],
            "restore": ["restaurar"], "sync": ["sincronizar"], "gravar": ["rec"],
-           "audio": ["voz"], "ouvir": ["play"], "resumir": ["resume"]}
+           "audio": ["voz"], "ouvir": ["play"], "resumir": ["resume"], "exportar": ["zip"]}
 CANONICAL = {alias: name for name, aliases in ALIASES.items() for alias in aliases}
 
 
@@ -310,12 +320,23 @@ def display_list(store, args):
     if args.json:
         output(list(rows))
         return
+    import nota_meta
+    category = getattr(args, "categoria", None)
+    if category:
+        rows = [note for note in rows if nota_meta.get(note["body"], "categoria") == category]
+    if args.cmd == "list":
+        # Pela criação: editar ou resumir uma nota não muda o lugar dela na lista.
+        rows = sorted(rows, key=nota_meta.created, reverse=True)
     found = False
     for note in rows:
         found = True
         state = "!" if note["conflictOf"] else "*" if note["pending"] else " "
-        print(f"{note['id'][:8]} {state}  {note['updatedAt'][:16].replace('T', ' ')}Z  "
-              + safe(note["displayTitle"]))
+        mark = "☐" if nota_meta.get(note["body"], "categoria") == "tarefa" else " "
+        moment = nota_meta.created(note).astimezone().strftime("%d/%m %H:%M")
+        print(f"{note['id'][:8]} {state}{mark} {moment}  " + safe(note["displayTitle"]))
+        line = nota_meta.get(note["body"], "linha")
+        if line:
+            print(" " * 25 + safe(line))
         if args.cmd == "conflicts":
             print("            Original", note["conflictOf"])
     if not found:
@@ -340,10 +361,20 @@ def show(store, args, note):
         if args.json:
             output(note)
         else:
-            body = note["body"]
-            divider = "\n\n## Transcrição\n\n"
-            if args.transcricao and body.startswith("## Resumo\n\n") and divider in body:
-                body = body.split(divider, 1)[1]
+            import nota_meta
+            pairs, body = nota_meta.split(note["body"])
+            found = nota_meta.parts(note["body"])
+            if args.transcricao and found:
+                body = found[1]
+            elif not sys.stdout.isatty():
+                # Em pipes e scripts, o Markdown sai exatamente como está guardado.
+                body = note["body"]
+            elif pairs:
+                known = dict(pairs)
+                header = " · ".join(x for x in (known.get("categoria", "").capitalize(), known.get("linha")) if x)
+                if header:
+                    print(safe(header))
+                    print()
             print_markdown(body)
     else:
         heading = " ".join(note["title"].splitlines())
@@ -438,16 +469,55 @@ def finish(store, args, note):
         return
     title = note["title"] or "Sem título"
     print(safe(title), f"({note['id'][:8]})")
-    body = note["body"]
-    divider = "\n\n## Transcrição\n\n"
-    if body.startswith("## Resumo\n\n") and divider in body:
-        body = body[len("## Resumo\n\n"):].split(divider, 1)[0]
-    print(safe(body, True))
+    import nota_meta
+    found = nota_meta.parts(note["body"])
+    print(safe(found[0] if found else nota_meta.content(note["body"]), True))
 
 
 def execute(store, args):
+    if args.cmd == "mcp":
+        import nota_mcp
+        store.close()
+        nota_mcp.serve()
+        return
+    if args.cmd == "categoria":
+        import nota_meta
+        note = store.find(args.id)
+        if note["deleted"] or note["conflictOf"]:
+            raise Problem("Restaure a nota ou resolva o conflito antes de alterá-la.", 3)
+        value = "" if args.valor == "nenhuma" else args.valor
+        body = nota_meta.update(note["body"], created=nota_meta.stamp(nota_meta.created(note)), categoria=value)
+        if body != note["body"]:
+            store.change(note, note["title"], body, False)
+            opportunistic(store, args)
+        print(safe(note["displayTitle"]), "·", args.valor.capitalize())
+        return
+    if args.cmd == "exportar":
+        import nota_export
+        import nota_meta
+        import nota_quick
+        if args.ids:
+            notes = [store.find(identifier) for identifier in args.ids]
+        else:
+            notes = [n for n in store.listing() if not n["conflictOf"]]
+        if args.categoria:
+            notes = [n for n in notes if nota_meta.get(n["body"], "categoria") == args.categoria]
+        if not notes:
+            raise Problem("Nenhuma nota para exportar.", 2)
+        notes.sort(key=nota_meta.created)
+        target = args.output or Path(f"Notas {nota_meta.created(notes[-1]).astimezone():%Y-%m-%d}.zip")
+        try:
+            count = nota_export.archive(notes, target, nota_quick.audio_files)
+        except FileExistsError:
+            raise Problem("O arquivo já existe. Escolha outro nome com -o.", 2) from None
+        if args.json:
+            output({"path": str(target), "notes": count})
+        else:
+            print(f"{count} nota(s) exportada(s) para {target}")
+        return
     if args.cmd in ("gravar", "audio"):
         import nota_quick
+        target = store.find(args.nota)["id"] if args.nota else None
         path = nota_quick.record() if args.cmd == "gravar" else args.file
         if path is None:
             return
@@ -455,7 +525,10 @@ def execute(store, args):
             raise Problem("Arquivo de áudio não encontrado.", 2)
         print("Transcrevendo…", file=sys.stderr)
         try:
-            note = nota_quick.voice(store, path, title=getattr(args, "title", ""))
+            if target:
+                note = nota_quick.append(store, target, path)
+            else:
+                note = nota_quick.voice(store, path, title=getattr(args, "title", ""))
         finally:
             if args.cmd == "gravar" and path.exists():
                 path.unlink()
