@@ -355,4 +355,73 @@ final class NotaTests: XCTestCase {
         XCTAssertEqual(note.heading, "Ideia")
         XCTAssertEqual(note.preview, "Detalhe")
     }
+
+    /// Ponta a ponta com um servidor real. Executado por macos/testar_sincronizacao.sh,
+    /// que sobe o servidor local, cria notas pela CLI e confere o resultado depois.
+    @MainActor
+    func testLiveSyncWithLocalServer() async throws {
+        let env = ProcessInfo.processInfo.environment
+        guard let address = env["NOTA_SYNC_URL"], let token = env["NOTA_SYNC_TOKEN"] else {
+            throw XCTSkip("Defina NOTA_SYNC_URL e NOTA_SYNC_TOKEN para testar com o servidor local.")
+        }
+        let origin = try SyncAPI.validate(address)
+        try TokenVault.store(token, origin: origin)
+        addTeardownBlock { try? TokenVault.forget(origin) }
+        func phone() throws -> Ledger {
+            let db = try Ledger(root: try folder())
+            try db.configure { $0.origin = origin; $0.enabled = true }
+            return db
+        }
+        let first = try phone(), second = try phone()
+
+        // 1. Os dois aparelhos recebem a nota criada na CLI.
+        try await Synchronizer.run(first) {}
+        try await Synchronizer.run(second) {}
+        let shared = try XCTUnwrap(first.notes.values.first { $0.body.hasPrefix("Criada na CLI") }).id
+        XCTAssertEqual(second.notes[shared]?.body, first.notes[shared]?.body)
+
+        // 2. O primeiro edita e cria uma nota; ambas sincronizam.
+        try first.update(shared) { $0.body += "\nEditada no iPhone."; $0.changed() }
+        let created = try first.create().id
+        try first.update(created) { $0.title = "Do iPhone"; $0.body = "Criada no iPhone."; $0.changed() }
+        try await Synchronizer.run(first) {}
+        XCTAssertEqual(first.notes[shared]?.isSynced, true)
+        XCTAssertEqual(first.notes[created]?.isSynced, true)
+
+        // 3. O segundo editou a mesma base sem saber: conflito preservado, sem perda.
+        try second.update(shared) { $0.body += "\nEditada no segundo aparelho."; $0.changed() }
+        try await Synchronizer.run(second) {}
+        let remote = try XCTUnwrap(second.notes[shared]?.conflict)
+        XCTAssertTrue(remote.body.contains("Editada no iPhone."))
+        XCTAssertTrue(second.notes[shared]?.body.contains("Editada no segundo aparelho.") == true)
+
+        // 4. Combinação resolve o conflito e chega ao primeiro aparelho.
+        let merged = remote.body + "\nEditada no segundo aparelho."
+        try second.update(shared, archiveOld: true) { try $0.resolve(usingRemote: false, expected: remote, merged: merged) }
+        try await Synchronizer.run(second) {}
+        XCTAssertEqual(second.notes[shared]?.isSynced, true)
+        try await Synchronizer.run(first) {}
+        XCTAssertEqual(first.notes[shared]?.body, merged)
+        XCTAssertEqual(second.notes[created]?.title, "Do iPhone")
+
+        // 5. Exclusão no primeiro chega ao segundo como exclusão, sem ressuscitar.
+        try first.update(created) { $0.deleted = true; $0.changed() }
+        try await Synchronizer.run(first) {}
+        try await Synchronizer.run(second) {}
+        XCTAssertEqual(second.notes[created]?.deleted, true)
+        try await Synchronizer.run(second) {}
+        XCTAssertEqual(second.notes[created]?.deleted, true)
+
+        // 6. Reenvio idempotente: a mesma operação enviada de novo não duplica revisões.
+        try first.update(shared) { $0.body += "\nÚltima linha."; $0.changed() }
+        let operation = try XCTUnwrap(first.prepare(shared))
+        let api = try SyncAPI(origin: origin, token: token)
+        defer { api.close() }
+        let (once, _) = try await api.send(operation)
+        let (twice, _) = try await api.send(operation)
+        XCTAssertEqual(once.rev, twice.rev)
+        try first.update(shared) { try $0.acknowledge(operation, with: once, rejected: false) }
+        try await Synchronizer.run(first) {}
+        XCTAssertEqual(first.notes[shared]?.isSynced, true)
+    }
 }
