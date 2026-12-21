@@ -1,0 +1,8 @@
+[Unit]
+Description=Create a Nota SQLite backup
+Requires=docker.service
+After=docker.service
+[Service]
+Type=oneshot
+ExecStart=/bin/sh -c 'mkdir -p /var/lib/nota/backups && chown 10001:10001 /var/lib/nota/backups && /usr/bin/docker exec nota python /app/nota_server.py backup /data/backups/nota-$(date -u +%%Y%%m%%dT%%H%%M%%SZ).sqlite3'
+ExecStart=/usr/bin/find /var/lib/nota/backups -maxdepth 1 -type f -name nota-*.sqlite3 -mtime +30 -delete

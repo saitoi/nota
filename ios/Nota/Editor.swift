@@ -74,10 +74,6 @@ struct Editor: View {
                 contents(note)
                     .toolbar {
                         ToolbarItem(placement: .topBarTrailing) { menu(note) }
-                        ToolbarItemGroup(placement: .keyboard) {
-                            Spacer()
-                            Button("OK") { focus = false }
-                        }
                     }
                     .fileExporter(isPresented: $export, document: MarkdownFile(note),
                                   contentType: MarkdownFile.type, defaultFilename: "Nota.md") { result in
@@ -173,25 +169,50 @@ struct Editor: View {
         }
         .scrollDismissesKeyboard(.interactively)
         .overlay(alignment: .bottomTrailing) {
-            if summarized && !focus {
-                Button {
-                    withAnimation(.snappy) { showTranscript.toggle() }
-                } label: {
-                    Label(showTranscript ? "Resumo" : "Transcrição",
-                          systemImage: showTranscript ? "text.alignleft" : "waveform")
-                        .font(.subheadline.weight(.semibold))
-                        .contentTransition(.symbolEffect(.replace))
-                        .padding(.horizontal, 6)
-                        .frame(height: 44)
+            if !focus {
+                HStack(spacing: 10) {
+                    if let directory = audio(note) {
+                        Button {
+                            if player.playing { player.stop() } else { player.play(directory) }
+                        } label: {
+                            Image(systemName: player.playing ? "stop.fill" : "play.fill")
+                                .font(.body.weight(.semibold))
+                                .contentTransition(.symbolEffect(.replace))
+                                .frame(width: 44, height: 44)
+                        }
+                        .buttonStyle(.glass)
+                        .buttonBorderShape(.circle)
+                        .accessibilityLabel(player.playing ? "Parar áudio" : "Ouvir gravação")
+                    }
+                    if summarized {
+                        Button {
+                            withAnimation(.snappy) { showTranscript.toggle() }
+                        } label: {
+                            Label(showTranscript ? "Resumo" : "Transcrição",
+                                  systemImage: showTranscript ? "text.alignleft" : "waveform")
+                                .font(.subheadline.weight(.semibold))
+                                .contentTransition(.symbolEffect(.replace))
+                                .padding(.horizontal, 6)
+                                .frame(height: 44)
+                        }
+                        .buttonStyle(.glass)
+                        .accessibilityHint(showTranscript ? "Mostra o resumo." : "Mostra a transcrição completa.")
+                    }
                 }
-                .buttonStyle(.glass)
                 .padding(.horizontal, 20)
                 .padding(.bottom, 12)
                 .transition(.scale(scale: 0.8).combined(with: .opacity))
-                .accessibilityHint(showTranscript ? "Mostra o resumo." : "Mostra a transcrição completa.")
             }
         }
         .animation(.snappy, value: focus)
+    }
+
+    /// Pasta do áudio local, quando a gravação ainda existe e pode ser ouvida.
+    private func audio(_ note: Note) -> URL? {
+        guard let voice = note.voice, voice.state != .removed, voice.state != .recording,
+              let directory = book.ledger?.audioDirectory(id),
+              FileManager.default.fileExists(atPath: directory.path) else { return nil }
+        return directory
     }
 
     /// Só o que pede atenção aparece acima do texto.
@@ -216,12 +237,6 @@ struct Editor: View {
                     book.transcribe(id)
                 }.buttonStyle(.bordered)
             }
-        }
-        if player.playing {
-            Button { player.stop() } label: {
-                Label("Ouvindo a gravação", systemImage: "stop.circle.fill")
-            }
-            .font(.subheadline)
         }
         if let issue = player.issue { Text(issue).font(.footnote).foregroundStyle(.secondary) }
         if note.review != nil && !note.deleted {
@@ -271,13 +286,6 @@ struct Editor: View {
                 Button("Revisar no aparelho", systemImage: "text.badge.checkmark") { book.review(id) }
                     .disabled(book.reviewing.contains(id) || note.body.isEmpty)
             }
-            if let voice = note.voice, voice.state != .removed, voice.state != .recording,
-               let directory = book.ledger?.audioDirectory(id) {
-                Button(player.playing ? "Parar áudio" : "Ouvir gravação",
-                       systemImage: player.playing ? "stop.fill" : "play.fill") {
-                    if player.playing { player.stop() } else { player.play(directory) }
-                }
-            }
             if note.voice?.original != nil {
                 Button("Recuperar original", systemImage: "arrow.uturn.backward") { panel = .original }
             }
@@ -318,6 +326,7 @@ struct Editor: View {
 struct MarkdownView: View {
     let text: String
     var onToggle: ((Int) -> Void)?
+    @ScaledMetric(relativeTo: .body) private var dot: CGFloat = 7
 
     var body: some View {
         let blocks = MarkdownBlock.parse(text)
@@ -348,10 +357,17 @@ struct MarkdownView: View {
                 .padding(.top, 6)
         case .bullet(let level, let value):
             HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text(level == 0 ? "•" : "◦").foregroundStyle(.secondary)
+                Group {
+                    if level == 0 { Circle() } else { Circle().strokeBorder(lineWidth: 1.5) }
+                }
+                .frame(width: dot, height: dot)
+                .foregroundStyle(.secondary)
+                // Centro da bolinha na altura das minúsculas.
+                .alignmentGuide(.firstTextBaseline) { $0[.bottom] + dot * 0.35 }
+                .frame(width: dot * 3)
                 inline(value)
             }
-            .padding(.leading, CGFloat(level) * 18)
+            .padding(.leading, CGFloat(level) * 20)
         case .numbered(let level, let marker, let value):
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Text(marker).monospacedDigit().foregroundStyle(.secondary)

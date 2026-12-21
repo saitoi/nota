@@ -1,0 +1,8 @@
+[Unit]
+Description=Create a daily Nota SQLite backup
+[Timer]
+OnCalendar=*-*-* 03:40:00 UTC
+Persistent=true
+RandomizedDelaySec=10m
+[Install]
+WantedBy=timers.target

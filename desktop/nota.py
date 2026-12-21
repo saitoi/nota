@@ -49,7 +49,8 @@ def parse(argv):
     commands = root.add_subparsers(dest="cmd", title="comandos", metavar="COMANDO", required=True)
 
     def command(name, description, identifier=False):
-        sub = commands.add_parser(name, help=description, description=description)
+        sub = commands.add_parser(name, help=description, description=description,
+                                  aliases=ALIASES.get(name, []))
         if identifier:
             sub.add_argument("id", metavar="ID", help="UUID ou prefixo da nota")
         return sub
@@ -62,11 +63,20 @@ def parse(argv):
     for name, desc in (("new", "criar pelo editor ou entrada padrão"),
                        ("edit", "editar pelo editor ou com --stdin")):
         sub = command(name, desc, name == "edit")
-        sub.add_argument("--title", metavar="TÍTULO", help="definir ou substituir o título")
+        sub.add_argument("--title", "-t", metavar="TÍTULO", help="definir ou substituir o título")
+        if name == "new":
+            sub.add_argument("text", nargs="*", metavar="TEXTO", help="texto da nota, sem abrir o editor")
         modes = sub.add_mutually_exclusive_group()
         modes.add_argument("--stdin", action="store_true", help="ler Markdown em UTF-8 de stdin")
         modes.add_argument("--editor", action="store_true", help="abrir VISUAL ou EDITOR")
-    command("show", "mostrar o texto da nota", True)
+    sub = command("show", "mostrar o texto da nota", True)
+    sub.add_argument("--transcricao", action="store_true", help="mostrar só a transcrição de uma nota resumida")
+    command("gravar", "gravar pelo microfone, transcrever, resumir e salvar")
+    sub = command("audio", "transcrever um arquivo de áudio, resumir e salvar")
+    sub.add_argument("file", type=Path, metavar="ARQUIVO")
+    sub.add_argument("--title", "-t", default="", metavar="TÍTULO")
+    command("ouvir", "ouvir o áudio de uma nota gravada neste computador", True)
+    command("resumir", "gerar título e resumo locais e aplicar", True)
     sub = command("summarize", "gerar e conferir um título e resumo locais", True)
     sub.add_argument("--backend", choices=["apple", "llama"], default="apple" if sys.platform == "darwin" else "llama")
     sub.add_argument("--engine", help="executável local do motor de resumo")
@@ -77,7 +87,7 @@ def parse(argv):
     actions.add_argument("--discard", action="store_true", help="descartar a proposta local")
     sub = command("transcribe", "transcrever um áudio com Whisper local para conferir")
     sub.add_argument("audio", type=Path, help="arquivo de áudio local, preservado após transcrever")
-    sub.add_argument("--model", type=Path, required=True, help="modelo Whisper multilíngue local")
+    sub.add_argument("--model", type=Path, help="modelo Whisper local (padrão: o melhor encontrado)")
     sub.add_argument("--whisper", default="whisper-cli", help="executável whisper.cpp")
     sub.add_argument("--timeout", type=float, default=600, help="prazo de 1 a 7200 segundos")
     sub.add_argument("--title", default="", help="título opcional")
@@ -105,7 +115,18 @@ def parse(argv):
     modes.add_argument("--token", action="store_true", help="pedir o token e guardar nas Chaves do Mac")
     modes.add_argument("--token-stdin", action="store_true", help="ler token de stdin no Mac")
     modes.add_argument("--forget-token", action="store_true", help="remover o token das Chaves do Mac")
-    return root.parse_args(argv)
+    if not [word for word in argv if word not in ("--json", "--offline")]:
+        argv = list(argv) + ["list"]
+    args = root.parse_args(argv)
+    args.cmd = CANONICAL.get(args.cmd, args.cmd)
+    return args
+
+
+ALIASES = {"list": ["lista", "ls"], "search": ["buscar", "busca"], "new": ["nova", "escrever"],
+           "show": ["ver"], "edit": ["editar"], "delete": ["apagar", "rm"],
+           "restore": ["restaurar"], "sync": ["sincronizar"], "gravar": ["rec"],
+           "audio": ["voz"], "ouvir": ["play"], "resumir": ["resume"]}
+CANONICAL = {alias: name for name, aliases in ALIASES.items() for alias in aliases}
 
 
 def output(data):
@@ -319,7 +340,11 @@ def show(store, args, note):
         if args.json:
             output(note)
         else:
-            print_markdown(note["body"])
+            body = note["body"]
+            divider = "\n\n## Transcrição\n\n"
+            if args.transcricao and body.startswith("## Resumo\n\n") and divider in body:
+                body = body.split(divider, 1)[1]
+            print_markdown(body)
     else:
         heading = " ".join(note["title"].splitlines())
         markdown = ("# " + heading + "\n\n" if note["title"] else "") + note["body"]
@@ -360,8 +385,11 @@ def resolve(store, args, copy, editor):
 
 def modify(store, args, editor):
     if args.cmd == "new":
-        use_stdin = args.stdin or (not args.editor and not sys.stdin.isatty())
-        body = read_text(sys.stdin.buffer) if use_stdin else editor("")
+        use_stdin = args.stdin or (not args.editor and not args.text and not sys.stdin.isatty())
+        if args.text and not args.editor:
+            body = " ".join(args.text)
+        else:
+            body = read_text(sys.stdin.buffer) if use_stdin else editor(" ".join(args.text))
         if body is None or not body.strip():
             return None, False
         return store.new(args.title or "", body), False
@@ -401,7 +429,49 @@ def modify(store, args, editor):
     return store.change(note, title, body, deleted)
 
 
+def finish(store, args, note):
+    """Sincroniza se possível e mostra a nota criada pelos comandos simples."""
+    opportunistic(store, args)
+    note = store.find(note["id"])
+    if args.json:
+        output(note)
+        return
+    title = note["title"] or "Sem título"
+    print(safe(title), f"({note['id'][:8]})")
+    body = note["body"]
+    divider = "\n\n## Transcrição\n\n"
+    if body.startswith("## Resumo\n\n") and divider in body:
+        body = body[len("## Resumo\n\n"):].split(divider, 1)[0]
+    print(safe(body, True))
+
+
 def execute(store, args):
+    if args.cmd in ("gravar", "audio"):
+        import nota_quick
+        path = nota_quick.record() if args.cmd == "gravar" else args.file
+        if path is None:
+            return
+        if args.cmd == "audio" and not path.is_file():
+            raise Problem("Arquivo de áudio não encontrado.", 2)
+        print("Transcrevendo…", file=sys.stderr)
+        try:
+            note = nota_quick.voice(store, path, title=getattr(args, "title", ""))
+        finally:
+            if args.cmd == "gravar" and path.exists():
+                path.unlink()
+        if note is None:
+            print("Nenhuma fala detectada. Nada foi salvo.", file=sys.stderr)
+            return
+        finish(store, args, note)
+        return
+    if args.cmd == "ouvir":
+        import nota_quick
+        nota_quick.play(store.find(args.id)["id"])
+        return
+    if args.cmd == "resumir":
+        import nota_quick
+        finish(store, args, nota_quick.summarize(store, store.find(args.id)["id"]))
+        return
     if args.cmd == "summarize":
         from nota_summary import execute_summary
         result = execute_summary(store, args)
@@ -426,7 +496,7 @@ def execute(store, args):
         if args.json:
             output(note)
         else:
-            print(note["id"], "· Salvo localmente. Confira o texto antes de sincronizar.")
+            print(note["id"], "· Salvo localmente.")
     elif args.cmd == "sync":
         if args.offline or not (1 <= args.timeout <= 600):
             raise Problem("Use ‘nota sync’ sem --offline, com prazo de 1 a 600 segundos.", 2)

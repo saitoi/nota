@@ -2,6 +2,23 @@
 
 Crie, edite e procure notas em Markdown sem internet. Cada gravação é local. O comando `nota sync` troca texto, títulos, versões e exclusões com o servidor pessoal. A interface permanece textual; a CLI também pode transcrever um arquivo de áudio existente com Whisper local.
 
+## Comandos rápidos
+
+Os mesmos recursos do iPhone, em comandos curtos. Cada comando tem um nome em português e um equivalente em inglês.
+
+| Comando | O que faz |
+| --- | --- |
+| `nota` | Lista as notas (o mesmo que `nota ls`). |
+| `nota gravar` | Grava pelo microfone até Enter (Ctrl+C descarta), transcreve com Whisper, resume, salva e sincroniza. Sem fala, nada é salvo. |
+| `nota voz arquivo.m4a` | O mesmo para um arquivo de áudio em qualquer formato que o ffmpeg leia. `-t "Título"` define o título. |
+| `nota nova "Comprar pão"` | Nota de texto rápida. Sem texto, abre o editor. |
+| `nota ver ID` | Mostra resumo e transcrição. `--transcricao` mostra só a transcrição. |
+| `nota ouvir ID` | Toca o áudio guardado neste computador. |
+| `nota resumir ID` | Gera título e resumo locais e aplica direto. O título que você escreveu é mantido. |
+| `nota buscar texto` · `nota editar ID` · `nota apagar ID` · `nota restaurar ID` · `nota sincronizar` | Busca, edita, move para a lixeira, recupera e sincroniza. |
+
+O `ID` aceita os oito primeiros caracteres mostrados na lista. O modelo Whisper é escolhido sozinho: `NOTA_WHISPER_MODEL`, ou o melhor `ggml-*.bin` em `~/.local/share/nota-models` ou `~/Library/Application Support/NotaModels` (turbo, depois small, depois base). O resumo usa o Foundation Models do Mac quando estiver pronto e, senão, o llama.cpp com o `.gguf` dessas mesmas pastas (ou `NOTA_SUMMARY_MODEL`). Tudo roda no computador, sem serviço remoto. A gravação usa o ffmpeg (`brew install ffmpeg`); no Mac, o Terminal precisa de permissão de microfone. No Linux, a fonte padrão é o PulseAudio/PipeWire; no Windows, defina `NOTA_MIC` com o nome do microfone. O áudio fica em `audio/` ao lado do banco e nunca é enviado ao VPS.
+
 ## Instalar
 
 Use Python 3.9 ou posterior com SQLite 3.24 ou posterior. Não há pacotes para instalar com pip. No macOS ou Linux, abra a pasta que contém `instalar_cli.py` no terminal.
@@ -73,7 +90,7 @@ As propostas de resumo ficam somente no SQLite local. `--accept` verifica a vers
 Gere um token exclusivo para este computador conforme o [manual do servidor](../server/README.md). Troque o domínio de exemplo pelo seu. No Mac, o primeiro comando solicita o token com a entrada oculta.
 
 ```sh
-nota config --url https://notas.exemplo.org --token
+nota config --url https://notas.example.com --token
 nota sync
 ```
 

@@ -117,3 +117,10 @@ Assinatura automática com a equipe pessoal. A suíte XCTest rodou no aparelho, 
 - O texto transcrito já nasce confirmado. O resumo é aplicado automaticamente; o título digitado pelo usuário é preservado, e a versão anterior fica no histórico.
 - Editor sem "Salvo no aparelho", "Ver original" e "Confirmar texto". O Markdown é renderizado (títulos, listas, tarefas marcáveis, ênfase) e um toque entra em edição. O botão flutuante no canto inferior direito alterna Resumo e Transcrição. "Ouvir gravação" e "Recuperar original" ficaram no menu.
 - Capturas: [lista](verificacoes/lista-ios-v2.png) e [editor](verificacoes/editor-markdown-v2.png).
+
+## Segunda rodada de ajustes e VPS
+
+- iPhone: sem a barra "OK" sobre o teclado (deslize o texto para baixo para fechar o teclado); botão de ouvir a gravação à esquerda de Resumo/Transcrição; bolinhas maiores e centradas; gravação sem fala some sem aviso.
+- Whisper: idioma `pt` (o Whisper não distingue variantes regionais), com prompt inicial em português do Brasil, que puxa grafia e pontuação brasileiras. O reconhecedor da Apple, usado como alternativa, roda em `pt-BR`.
+- CLI: comandos rápidos (`nota gravar`, `nota voz`, `nota nova`, `nota ver`, `nota ouvir`, `nota resumir`), com escolha automática do modelo, detecção de silêncio igual à do iPhone e resumo aplicado direto. 31 testes passam.
+- VPS: servidor em produção em `https://notas.example.com`, atrás do Caddy existente, com backup diário. O Mac está conectado. Detalhes em [server/vps/README.md](../server/vps/README.md).

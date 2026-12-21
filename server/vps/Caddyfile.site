@@ -1,0 +1,8 @@
+
+# Nota: sincronização pessoal de notas (contêiner em /opt/nota).
+notas.example.com {
+	request_body {
+		max_size 8MiB
+	}
+	reverse_proxy 127.0.0.1:8787
+}

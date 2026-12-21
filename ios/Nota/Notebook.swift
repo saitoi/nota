@@ -336,8 +336,8 @@ final class Notebook: ObservableObject {
                 }
             } catch {
                 if (error as? Notice)?.noSpeech == true, let note = notes[id], note.isEmpty {
-                    // Nada foi dito: a nota vazia e o áudio somem, sem pedir confirmação.
-                    if perform({ try $0.discard(id) }) { show(Notice.noSpeech.message) }
+                    // Nada foi dito: a nota vazia e o áudio somem em silêncio.
+                    perform { try $0.discard(id) }
                     return
                 }
                 let message = (error as? Notice)?.message ?? "Não foi possível transcrever localmente. Confira o áudio, os recursos de idioma e o espaço livre."

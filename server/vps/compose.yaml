@@ -1,0 +1,24 @@
+# Nota no VPS que já tem Caddy no host. O kernel deste VPS não cria redes bridge,
+# então o contêiner usa a rede do host e escuta só em 127.0.0.1:8787.
+services:
+  nota:
+    build:
+      context: .
+      network: host
+    image: nota-server:local
+    container_name: nota
+    restart: unless-stopped
+    network_mode: host
+    command: ["serve", "--production", "--listen", "127.0.0.1", "--port", "8787"]
+    read_only: true
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: ["ALL"]
+    tmpfs:
+      - /tmp:size=64m,mode=1777
+    volumes:
+      - /var/lib/nota:/data
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8787/healthz',timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
