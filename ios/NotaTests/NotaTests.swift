@@ -1,6 +1,7 @@
 import AVFoundation
 import Foundation
 import XCTest
+import FoundationModels
 @testable import Nota
 
 final class NotaTests: XCTestCase {
@@ -714,25 +715,108 @@ final class NotaTests: XCTestCase {
         XCTAssertEqual(book.notes.values.filter { !$0.isTrashed }.count, 3)
     }
 
-    func testBM25RanksByTopicIgnoringAccentsAndPlurals() {
-        func make(_ title: String, _ body: String) -> Note {
-            var note = Note()
-            note.title = title
-            note.body = body
-            return note
+    private func sampleNote(_ title: String, _ body: String) -> Note {
+        var note = Note()
+        note.title = title
+        note.body = body
+        return note
+    }
+
+    @MainActor
+    func testFullTextSearchIgnoresAccentsAndFindsVariations() {
+        let sync = sampleNote("Sincronização com VPS", "Configurar o servidor e o token do iPhone.")
+        let shop = sampleNote("Mercado", "- [ ] Comprar pão\n- [ ] Leite")
+        let logo = sampleNote("Criar logo", "Ícone azul para o app de notas.")
+        let meet = sampleNote("Reunião de equipe", "Pauta da semana.")
+        let finder = NoteFinder()
+        finder.update([sync, shop, logo, meet])
+        XCTAssertEqual(finder.words("sincronizar servidor", all: false).first?.id, sync.id)
+        XCTAssertEqual(finder.words("compras", all: false).first?.id, shop.id)
+        XCTAssertEqual(finder.words("icone", all: false).first?.id, logo.id)
+        XCTAssertEqual(finder.words("reun", all: true).map(\.id), [meet.id], "prefixo enquanto digita")
+        XCTAssertEqual(finder.words("icone azul", all: true).map(\.id), [logo.id])
+        XCTAssertTrue(finder.words("icone pauta", all: true).isEmpty, "na lista, todas as palavras")
+        XCTAssertEqual(Set(finder.words("icone pauta", all: false).map(\.id)), [logo.id, meet.id])
+        XCTAssertTrue(finder.words("notas sobre", all: false).isEmpty)
+        XCTAssertTrue(finder.words("xyzw", all: false).isEmpty)
+        XCTAssertTrue(finder.words("caso", all: false).isEmpty, "palavras curtas valem inteiras")
+
+        // Só o que mudou volta ao índice; notas excluídas saem.
+        var edited = shop
+        edited.body = "Feira de domingo"
+        edited.modified = Date().addingTimeInterval(1)
+        var trashed = logo
+        trashed.deleted = true
+        finder.update([sync, edited, trashed, meet])
+        XCTAssertTrue(finder.words("compras", all: false).isEmpty)
+        XCTAssertEqual(finder.words("feira", all: false).first?.id, shop.id)
+        XCTAssertTrue(finder.words("icone", all: false).isEmpty)
+        XCTAssertEqual(NoteFinder.fuse([[.init(id: "a", score: 1), .init(id: "b", score: 0.5)],
+                                        [.init(id: "b", score: 1)]], weights: [1, 1], limit: 2).first?.id, "b")
+    }
+
+    /// Mede o índice com 1.000 notas fictícias (nenhuma nota pessoal).
+    @MainActor
+    func testFullTextSearchSpeed() {
+        let topics = ["mercado compras pão leite", "reunião equipe pauta", "treino corrida parque",
+                      "aluguel conta de luz", "livro capítulo leitura", "oficina carro óleo",
+                      "viagem passagem hotel", "aplicativo busca sincronização"]
+        let notes = (0..<1000).map { index in
+            sampleNote("Nota fictícia \(index)",
+                       String(repeating: topics[index % topics.count] + " texto de exemplo número \(index). ", count: 12))
         }
-        let sync = make("Sincronização com VPS", "Configurar o servidor e o token do iPhone.")
-        let shop = make("Mercado", "- [ ] Comprar pão\n- [ ] Leite")
-        let logo = make("Criar logo", "Ícone azul para o app de notas.")
-        let index = SearchIndex([sync, shop, logo])
-        XCTAssertEqual(index.search("sincronizacao servidor").first?.id, sync.id)
-        XCTAssertEqual(index.search("compras").first?.id, shop.id)
-        XCTAssertEqual(index.search("icone").first?.id, logo.id)
-        XCTAssertTrue(index.search("notas sobre").isEmpty)
-        XCTAssertTrue(index.search("xyzw").isEmpty)
-        XCTAssertTrue(SearchIndex.related("compras", "comprar"))
-        XCTAssertTrue(SearchIndex.related("sincronizacao", "sincronizar"))
-        XCTAssertFalse(SearchIndex.related("casa", "caso"))
+        let finder = NoteFinder()
+        var clock = Date()
+        finder.update(notes)
+        let build = Date().timeIntervalSince(clock) * 1000
+        clock = Date()
+        finder.update(notes)
+        let unchanged = Date().timeIntervalSince(clock) * 1000
+        clock = Date()
+        var total = 0
+        for query in ["compras", "reun", "corrida parque", "sincronizacao", "hotel viagem"] {
+            total += finder.words(query, all: true).count
+        }
+        let queries = Date().timeIntervalSince(clock) * 1000 / 5
+        print(String(format: "NOTA-MEDICAO busca: índice 1000 notas %.0f ms, conferência sem mudanças %.1f ms, busca média %.1f ms", build, unchanged, queries))
+        XCTAssertGreaterThan(total, 0)
+        XCTAssertLessThan(queries, 100)
+    }
+
+    /// Busca por assunto com o modelo da Apple: só onde ele existe (no iPhone com Apple Intelligence).
+    @MainActor
+    func testHybridSearchFindsNotesByTopic() async throws {
+        #if targetEnvironment(simulator)
+        throw XCTSkip("O simulador não executa o modelo da Apple.")
+        #else
+        guard SystemLanguageModel.default.isAvailable else { throw XCTSkip("Apple Intelligence indisponível aqui.") }
+        let notes = [sampleNote("Consulta", "Dermatologista na terça às 15h"),
+                     sampleNote("Contas", "Paguei o aluguel e a conta de luz"),
+                     sampleNote("Ideias", "Aplicativo de notas: busca e sincronização"),
+                     sampleNote("Lista", "Arroz, feijão e café"),
+                     sampleNote("Domingo", "Corrida no parque, 5 km"),
+                     sampleNote("Lançamento", "Encontro com o time sobre o produto"),
+                     sampleNote("O nome do vento", "Capítulo 3"),
+                     sampleNote("Carro", "Levar na oficina para trocar o óleo")]
+        let cases = [("médico", 0), ("gastos do mês", 1), ("exercício", 4), ("supermercado", 3),
+                     ("trabalho", 5), ("leitura", 6), ("manutenção do veículo", 7), ("software", 2)]
+        UserDefaults.standard.set(true, forKey: NoteFinder.modeKey)
+        let finder = NoteFinder()
+        finder.update(notes)
+        var lexical = 0, hybrid = 0
+        var times = [Double]()
+        for (query, expected) in cases {
+            if finder.words(query, all: false).first?.id == notes[expected].id { lexical += 1 }
+            let clock = Date()
+            let found = await finder.find(query, limit: 3)
+            times.append(Date().timeIntervalSince(clock) * 1000)
+            if found.contains(where: { $0.id == notes[expected].id }) { hybrid += 1 }
+            print("NOTA-MEDICAO assunto: \(query) → \(await finder.expand(query).joined(separator: ", "))")
+        }
+        print(String(format: "NOTA-MEDICAO assunto: só palavras %d/8, híbrida %d/8 (entre as 3 primeiras), tempo médio %.0f ms, máximo %.0f ms",
+                     lexical, hybrid, times.reduce(0, +) / Double(times.count), times.max() ?? 0))
+        XCTAssertGreaterThan(hybrid, lexical)
+        #endif
     }
 
     func testTaskItemsPointAtTheRightLines() {

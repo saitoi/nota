@@ -45,6 +45,9 @@ struct Home: View {
     @State private var search = ""
     /// O texto buscado, aplicado um instante depois da última tecla.
     @State private var query = ""
+    /// Notas com as palavras buscadas (nil sem busca) e, no modo híbrido, as ligadas ao assunto.
+    @State private var matches: Set<String>?
+    @State private var related = [String]()
     /// Guardado sem observar: só o painel do assistente se redesenha enquanto ele ouve.
     @State private var assistant = Assistant()
     @State private var talking = false
@@ -60,6 +63,8 @@ struct Home: View {
     private struct Shown {
         let notes: [Note]
         let days: [NoteDay]
+        /// Na busca híbrida: notas sobre o assunto que não têm as palavras.
+        let related: [Note]
         /// Categorias com alguma nota (para o filtro), mais a escolhida.
         let used: [NoteCategory]
     }
@@ -71,13 +76,14 @@ struct Home: View {
             let digest = book.digest(note)
             if let category = digest.category { used.insert(category) }
             guard filter == nil || digest.category == filter else { continue }
-            if !query.isEmpty, !note.title.localizedStandardContains(query),
-               !note.body.localizedStandardContains(query) { continue }
+            if let matches, !matches.contains(note.id) { continue }
             notes.append(note)
         }
         if let filter { used.insert(filter) }
         let days = NoteDay.grouped(notes, calendar: localCalendar) { book.digest($0).date }
-        return Shown(notes: notes, days: days, used: book.categories.filter(used.contains))
+        let extra = matches == nil ? [] : related.compactMap { book.notes[$0] }
+            .filter { !$0.isTrashed && (filter == nil || book.digest($0).category == filter) }
+        return Shown(notes: notes, days: days, related: extra, used: book.categories.filter(used.contains))
     }
     private var localCalendar: Calendar {
         var value = calendar
@@ -188,10 +194,25 @@ struct Home: View {
         }
         .task(id: search) {
             // Busca com uma pausa curta entre teclas, para não filtrar tudo a cada letra.
-            guard !search.isEmpty else { query = ""; return }
+            guard !search.isEmpty else {
+                query = ""
+                matches = nil
+                related = []
+                return
+            }
             try? await Task.sleep(for: .milliseconds(150))
             guard !Task.isCancelled else { return }
+            let found = Set(book.findWords(search).map(\.id))
             query = search
+            matches = found
+            related = []
+            // O assunto (modelo da Apple) só depois de uma pausa maior: não roda a cada letra.
+            guard NoteFinder.mode == .hybrid, search.count >= 3 else { return }
+            try? await Task.sleep(for: .milliseconds(450))
+            guard !Task.isCancelled else { return }
+            let extra = await book.findRelated(search, excluding: found)
+            guard !Task.isCancelled else { return }
+            withAnimation(.snappy) { related = extra.map(\.id) }
         }
         .animation(.snappy, value: book.toast)
         #if DEBUG
@@ -264,6 +285,17 @@ struct Home: View {
                         .accessibilityAddTraits(.isHeader)
                     }
                 }
+                if !shown.related.isEmpty {
+                    Section {
+                        ForEach(shown.related) { note in row(note) }
+                    } header: {
+                        Label("Sobre o assunto", systemImage: "sparkles")
+                            .font(.headline).foregroundStyle(.primary)
+                            .padding(.top, 6)
+                            .textCase(nil)
+                            .accessibilityAddTraits(.isHeader)
+                    }
+                }
             }
             .listStyle(.plain)
             .scrollDismissesKeyboard(.interactively)
@@ -274,7 +306,7 @@ struct Home: View {
                 withAnimation(.snappy) { proxy.scrollTo(id, anchor: .top) }
             }
             .overlay {
-                if shown.notes.isEmpty && !query.isEmpty {
+                if shown.notes.isEmpty && shown.related.isEmpty && !query.isEmpty {
                     ContentUnavailableView.search(text: query)
                 }
             }

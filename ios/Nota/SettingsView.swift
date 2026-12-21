@@ -12,6 +12,7 @@ struct SettingsView: View {
     @State private var preparing = false
     @State private var disconnect = false
     @State private var authorize = false
+    @AppStorage(NoteFinder.modeKey) private var hybridSearch = true
 
     private var origin: String { book.settings.origin }
     private var connected: Bool { !origin.isEmpty && hasKey }
@@ -42,6 +43,13 @@ struct SettingsView: View {
                     .disabled(Reviewer.unavailable != nil)
             } footer: {
                 Text(Reviewer.unavailable ?? "O Apple Intelligence sugere correções; você confere antes de aceitar.")
+            }
+
+            Section {
+                Toggle("Buscar também por assunto", isOn: $hybridSearch)
+                    .disabled(Reviewer.unavailable != nil)
+            } footer: {
+                Text("Encontra notas ligadas ao que você buscou, mesmo sem as mesmas palavras. Usa o Apple Intelligence no iPhone.")
             }
 
             Section {

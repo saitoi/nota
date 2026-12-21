@@ -17,6 +17,23 @@ final class Notebook: ObservableObject {
     @Published private(set) var syncing = false
     @Published private(set) var syncIssue: String?
     @Published var alert: String?
+    /// Busca (FTS5 na memória, mais o assunto no modo híbrido); o índice só recebe o que mudou.
+    private let finder = NoteFinder()
+
+    func findWords(_ query: String) -> [NoteFinder.Hit] {
+        finder.update(notes.values)
+        return finder.words(query, all: true)
+    }
+
+    func findRelated(_ query: String, excluding: Set<String>) async -> [NoteFinder.Hit] {
+        finder.update(notes.values)
+        return await finder.related(query, excluding: excluding)
+    }
+
+    func find(_ query: String, limit: Int = 8) async -> [NoteFinder.Hit] {
+        finder.update(notes.values)
+        return await finder.find(query, limit: limit)
+    }
     /// Aviso breve que some sozinho; pode trazer um botão Desfazer.
     struct Toast: Equatable {
         let id = UUID()

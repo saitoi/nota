@@ -361,15 +361,15 @@ struct FindNotes: Tool {
         var categoria: String?
     }
 
+    @MainActor
     func call(arguments: Arguments) async throws -> String {
-        await MainActor.run {
-            guard let book = assistant.book else { return "Notas indisponíveis." }
-            let category = NoteCategory(arguments.categoria)
-            let pool = book.notes.values.filter { !$0.isTrashed && (category == nil || $0.category == category) }
-            let hits = SearchIndex(Array(pool)).search(arguments.consulta)
-            let found = hits.compactMap { book.notes[$0.id] }.map(assistant.describe)
-            return found.isEmpty ? "Nenhuma nota encontrada para “\(arguments.consulta)”." : found.joined(separator: "\n")
-        }
+        guard let book = assistant.book else { return "Notas indisponíveis." }
+        let category = NoteCategory(arguments.categoria)
+        let hits = await book.find(arguments.consulta, limit: category == nil ? 8 : 60)
+        let found = hits.compactMap { book.notes[$0.id] }
+            .filter { !$0.isTrashed && (category == nil || $0.category == category) }
+            .prefix(8).map(assistant.describe)
+        return found.isEmpty ? "Nenhuma nota encontrada para “\(arguments.consulta)”." : found.joined(separator: "\n")
     }
 }
 
