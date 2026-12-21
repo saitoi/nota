@@ -31,6 +31,15 @@ struct Home: View {
     @EnvironmentObject private var player: Playback
     @State private var path = [Screen]()
     @State private var search = ""
+    /// Busca ativa (campo focado) e se a barra de busca deve existir mesmo com poucas notas.
+    @State private var searching = false
+    @FocusState private var searchFocus: Bool
+    @State private var searchForced = false
+    /// Puxar a lista para baixo além do topo (como para atualizar) arma a busca, que abre quando o dedo solta.
+    @State private var pullArmed = false
+    @State private var scrollPhase = ScrollPhase.idle
+    @StateObject private var assistant = Assistant()
+    @State private var talking = false
     @State private var filter: NoteCategory?
     /// Notas marcadas para exportar; nil fora do modo de seleção.
     @State private var selection: Set<String>?
@@ -67,9 +76,11 @@ struct Home: View {
                     } actions: {
                         Button("Tentar novamente") { book.open() }
                     }
-                } else if notes.count > 4 || !search.isEmpty {
-                    list.searchable(text: $search, placement: .navigationBarDrawer(displayMode: .automatic),
+                } else if notes.count > 4 || !search.isEmpty || searchForced {
+                    list.searchable(text: $search, isPresented: $searching,
+                                    placement: .navigationBarDrawer(displayMode: searchForced ? .always : .automatic),
                                     prompt: "Buscar notas")
+                        .searchFocused($searchFocus)
                 } else {
                     list
                 }
@@ -86,14 +97,24 @@ struct Home: View {
                     }
                 } else if categorized {
                     ToolbarItem(placement: .principal) {
-                        Picker("Categoria", selection: $filter.animation(.snappy)) {
-                            Text("Todas").tag(NoteCategory?.none)
-                            ForEach(NoteCategory.allCases) { category in
-                                Text(category.label).tag(NoteCategory?.some(category))
+                        Menu {
+                            Picker("Categoria", selection: $filter.animation(.snappy)) {
+                                Label("Todas", systemImage: "tray.full").tag(NoteCategory?.none)
+                                ForEach(book.categories) { category in
+                                    Label(category.label, systemImage: category.symbol).tag(NoteCategory?.some(category))
+                                }
                             }
+                        } label: {
+                            HStack(spacing: 4) {
+                                Text(filter?.label ?? "Todas").font(.headline)
+                                Image(systemName: "chevron.down").font(.caption.weight(.bold))
+                            }
+                            .foregroundStyle(.primary)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 6)
+                            .contentShape(Capsule())
                         }
-                        .pickerStyle(.segmented)
-                        .fixedSize()
+                        .accessibilityLabel("Filtrar por categoria")
                     }
                 }
             }
@@ -118,6 +139,17 @@ struct Home: View {
             ShareSheet(url: file.url).presentationDetents([.medium, .large])
         }
         .overlay(alignment: .bottom) { toast }
+        .modifier(NewCategoryPrompt())
+        .sheet(isPresented: $talking) {
+            AssistantView(assistant: assistant) { id in
+                if path.last != .edit(id) { path.append(.edit(id)) }
+            }
+            .presentationDetents([.medium, .large])
+            .onAppear { assistant.book = book }
+        }
+        .onChange(of: searching) { _, active in
+            if !active && search.isEmpty { searchForced = false }
+        }
         .animation(.snappy, value: book.toast)
         #if DEBUG
         .task {
@@ -192,6 +224,22 @@ struct Home: View {
             }
             .listStyle(.plain)
             .scrollDismissesKeyboard(.interactively)
+            .onScrollGeometryChange(for: CGFloat.self) { geometry in
+                // Quanto a lista foi puxada para baixo além do topo (o gesto de atualizar).
+                -(geometry.contentOffset.y + geometry.contentInsets.top)
+            } action: { _, pull in
+                guard scrollPhase == .interacting else { return }
+                if pull < 35 { pullArmed = false }
+                if pull > 60, !selecting, !searching, book.ledger != nil { pullArmed = true }
+            }
+            .onScrollPhaseChange { old, new in
+                scrollPhase = new
+                if old == .interacting, new != .interacting, pullArmed {
+                    pullArmed = false
+                    openSearch()
+                }
+            }
+            .sensoryFeedback(.impact(weight: .light), trigger: pullArmed) { _, armed in armed }
             .animation(.snappy, value: days.flatMap { $0.notes.map(\.id) })
             .onChange(of: book.recordingID) { _, id in
                 // A nota que começou a ser gravada aparece no topo da lista.
@@ -203,6 +251,16 @@ struct Home: View {
                     ContentUnavailableView.search(text: search)
                 }
             }
+        }
+    }
+
+    private func openSearch() {
+        searchForced = true
+        Task { @MainActor in
+            // Espera a lista voltar do repique antes de focar o campo.
+            try? await Task.sleep(for: .milliseconds(250))
+            withAnimation(.snappy) { searching = true }
+            searchFocus = true
         }
     }
 
@@ -247,7 +305,7 @@ struct Home: View {
                         withAnimation(.snappy) { selection = [note.id] }
                     }
                     Button("Exportar", systemImage: "square.and.arrow.up") { export([note.id]) }
-                    Menu("Categoria", systemImage: "tag") { categoryPicker(note) }
+                    Menu("Categoria", systemImage: "tag") { CategoryPicker(ids: [note.id]) }
                     trashButton(note)
                 }
         }
@@ -261,16 +319,6 @@ struct Home: View {
                   systemImage: note.isCompleted ? "arrow.uturn.backward" : "checkmark")
         }
         .tint(.green)
-    }
-
-    private func categoryPicker(_ note: Note) -> some View {
-        Picker("Categoria", selection: Binding(get: { note.category },
-                                               set: { book.setCategory($0, of: note.id) })) {
-            Text("Sem categoria").tag(NoteCategory?.none)
-            ForEach(NoteCategory.allCases) { category in
-                Label(category.label, systemImage: category.symbol).tag(NoteCategory?.some(category))
-            }
-        }
     }
 
     private func export(_ ids: [String]) {
@@ -310,6 +358,18 @@ struct Home: View {
                 .foregroundStyle(.secondary)
                 .contentTransition(.numericText())
             Spacer(minLength: 0)
+            Menu {
+                CategoryPicker(ids: Array(selection ?? []))
+            } label: {
+                Image(systemName: "tag")
+                    .font(.title3.weight(.semibold))
+                    .frame(width: 50, height: 50)
+            }
+            .buttonStyle(.glass)
+            .buttonBorderShape(.circle)
+            .foregroundStyle(.primary)
+            .disabled(selection?.isEmpty != false)
+            .accessibilityLabel("Categoria das selecionadas")
             Button {
                 export(Array(selection ?? []))
             } label: {
@@ -341,7 +401,7 @@ struct Home: View {
 
     private var options: some View {
         Menu {
-            Button("Selecionar e exportar", systemImage: "checkmark.circle") {
+            Button("Selecionar notas", systemImage: "checkmark.circle") {
                 withAnimation(.snappy) { selection = [] }
             }.disabled(notes.isEmpty)
             Button("Sincronizar agora", systemImage: "arrow.triangle.2.circlepath") {
@@ -414,6 +474,19 @@ struct Home: View {
                         book.checkRecording()
                     }
             } else {
+                Button {
+                    assistant.book = book
+                    talking = true
+                } label: {
+                    Image(systemName: "sparkles")
+                        .font(.title3.weight(.semibold))
+                        .frame(width: 50, height: 50)
+                }
+                .buttonStyle(.glass)
+                .buttonBorderShape(.circle)
+                .foregroundStyle(.primary)
+                .accessibilityLabel("Assistente")
+                .transition(.scale(scale: 0.6).combined(with: .opacity))
                 compose
                     .transition(.scale(scale: 0.6).combined(with: .opacity))
             }

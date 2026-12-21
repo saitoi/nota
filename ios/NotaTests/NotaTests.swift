@@ -675,4 +675,54 @@ final class NotaTests: XCTestCase {
         try note.apply(summary: proposal)
         XCTAssertEqual(SummarizedBody(note.body)?.summary, "- [ ] Pão\n- [ ] Leite")
     }
+
+    func testCustomCategories() {
+        XCTAssertEqual(NoteCategory(" Tarefas "), .tarefa)
+        XCTAssertEqual(NoteCategory("REGISTRO"), .registro)
+        XCTAssertEqual(NoteCategory("Saúde"), NoteCategory("saude"))
+        XCTAssertEqual(NoteCategory("ideias  de   app")?.rawValue, "ideias de app")
+        XCTAssertEqual(NoteCategory("ideias")?.label, "Ideias")
+        XCTAssertEqual(NoteCategory("ideias")?.symbol, "tag")
+        XCTAssertNil(NoteCategory("a: b"))
+        XCTAssertNil(NoteCategory("   "))
+        XCTAssertNil(NoteCategory(String(repeating: "x", count: 41)))
+        var note = Note()
+        note.body = "Texto"
+        note.set { $0.category = "Saúde" }
+        XCTAssertEqual(note.category, NoteCategory("saude"))
+        XCTAssertTrue(note.body.hasPrefix("---\ncategoria: Saúde\n"))
+    }
+
+    func testBM25RanksByTopicIgnoringAccentsAndPlurals() {
+        func make(_ title: String, _ body: String) -> Note {
+            var note = Note()
+            note.title = title
+            note.body = body
+            return note
+        }
+        let sync = make("Sincronização com VPS", "Configurar o servidor e o token do iPhone.")
+        let shop = make("Mercado", "- [ ] Comprar pão\n- [ ] Leite")
+        let logo = make("Criar logo", "Ícone azul para o app de notas.")
+        let index = SearchIndex([sync, shop, logo])
+        XCTAssertEqual(index.search("sincronizacao servidor").first?.id, sync.id)
+        XCTAssertEqual(index.search("compras").first?.id, shop.id)
+        XCTAssertEqual(index.search("icone").first?.id, logo.id)
+        XCTAssertTrue(index.search("notas sobre").isEmpty)
+        XCTAssertTrue(index.search("xyzw").isEmpty)
+        XCTAssertTrue(SearchIndex.related("compras", "comprar"))
+        XCTAssertTrue(SearchIndex.related("sincronizacao", "sincronizar"))
+        XCTAssertFalse(SearchIndex.related("casa", "caso"))
+    }
+
+    func testTaskItemsPointAtTheRightLines() {
+        var note = Note()
+        note.body = SummarizedBody(summary: "Lista:\n- [ ] Pão\n- [x] Leite", transcript: "- [ ] dito").markdown
+        let items = TaskItem.items(of: note)
+        XCTAssertEqual(items.map(\.text), ["Pão", "Leite", "dito"])
+        XCTAssertEqual(items.map(\.done), [false, true, false])
+        note.toggleTask(line: items[0].line, inTranscript: items[0].inTranscript)
+        XCTAssertEqual(SummarizedBody(note.body)?.summary, "Lista:\n- [x] Pão\n- [x] Leite")
+        note.toggleTask(line: items[2].line, inTranscript: items[2].inTranscript)
+        XCTAssertEqual(SummarizedBody(note.body)?.transcript, "- [x] dito")
+    }
 }

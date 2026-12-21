@@ -80,20 +80,46 @@ struct NoteSummary: Codable, Equatable {
 
 /// Categorias das notas. O texto fica no cabeçalho YAML ("categoria: tarefa"), então novas
 /// categorias podem surgir sem mudar o protocolo de sincronização.
-enum NoteCategory: String, CaseIterable, Identifiable {
-    case tarefa, registro
-    var id: String { rawValue }
-    var label: String {
-        switch self {
-        case .tarefa: return "Tarefas"
-        case .registro: return "Registros"
+/// Além de "tarefa" (com caixas de marcar e conclusão) e "registro", o usuário cria as suas.
+struct NoteCategory: Hashable, Identifiable {
+    /// Como fica no cabeçalho da nota.
+    let rawValue: String
+
+    private init(stored: String) { rawValue = stored }
+
+    /// Normaliza um nome digitado; "Tarefas" vira a categoria tarefa. Nil para nomes vazios ou inválidos.
+    init?(_ raw: String?) {
+        let name = (raw ?? "").split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        guard !name.isEmpty, name.count <= 40, !name.contains(":"), !name.contains("#") else { return nil }
+        switch NoteCategory.fold(name) {
+        case "tarefa", "tarefas": self = .tarefa
+        case "registro", "registros": self = .registro
+        default: rawValue = name
         }
     }
+
+    static let tarefa = NoteCategory(stored: "tarefa")
+    static let registro = NoteCategory(stored: "registro")
+    static let builtIn = [tarefa, registro]
+
+    static func fold(_ text: String) -> String {
+        text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: Locale(identifier: "pt_BR"))
+    }
+
+    var key: String { NoteCategory.fold(rawValue) }
+    var id: String { key }
+    static func == (a: NoteCategory, b: NoteCategory) -> Bool { a.key == b.key }
+    func hash(into hasher: inout Hasher) { hasher.combine(key) }
+
+    var label: String {
+        if self == .tarefa { return "Tarefas" }
+        if self == .registro { return "Registros" }
+        return rawValue.prefix(1).uppercased() + rawValue.dropFirst()
+    }
     var symbol: String {
-        switch self {
-        case .tarefa: return "checklist"
-        case .registro: return "bookmark"
-        }
+        if self == .tarefa { return "checklist" }
+        if self == .registro { return "bookmark" }
+        return "tag"
     }
 }
 
@@ -131,7 +157,7 @@ struct NoteMeta: Equatable {
     }
 
     var isEmpty: Bool { category == nil && line == nil && created == nil && completed == nil && extra.isEmpty }
-    var kind: NoteCategory? { category.flatMap { NoteCategory(rawValue: $0.lowercased()) } }
+    var kind: NoteCategory? { NoteCategory(category) }
 
     static func split(_ body: String) -> (meta: NoteMeta, rest: String) {
         guard body.hasPrefix("---\n") else { return (NoteMeta(), body) }
@@ -527,6 +553,8 @@ struct Preferences: Codable {
     var sendMedia: Bool?
     /// Itens das notas de tarefa já convertidos em caixas de marcar (migração única).
     var tasksConverted: Bool?
+    /// Categorias criadas neste aparelho que ainda não têm notas (as usadas viajam com as notas).
+    var categories: [String]?
     var uploadsMedia: Bool { sendMedia ?? true }
 }
 

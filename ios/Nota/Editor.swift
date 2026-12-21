@@ -384,15 +384,7 @@ struct Editor: View {
             Button("Gerar título e resumo", systemImage: "text.alignleft") { book.summarize(id) }
                 .disabled(note.deleted || note.summarySource.isEmpty || book.summarizing.contains(id))
             if !note.deleted {
-                Menu("Categoria", systemImage: note.category?.symbol ?? "tag") {
-                    Picker("Categoria", selection: Binding(get: { note.category },
-                                                           set: { book.setCategory($0, of: id) })) {
-                        Text("Sem categoria").tag(NoteCategory?.none)
-                        ForEach(NoteCategory.allCases) { category in
-                            Label(category.label, systemImage: category.symbol).tag(NoteCategory?.some(category))
-                        }
-                    }
-                }
+                Menu("Categoria", systemImage: note.category?.symbol ?? "tag") { CategoryPicker(ids: [id]) }
                 if note.category == .tarefa {
                     Button(note.isCompleted ? "Reabrir tarefa" : "Concluir tarefa",
                            systemImage: note.isCompleted ? "circle" : "checkmark.circle") {

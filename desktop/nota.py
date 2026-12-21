@@ -60,7 +60,7 @@ def parse(argv):
         if name == "search":
             sub.add_argument("query", metavar="TEXTO")
         sub.add_argument("--trash", action="store_true", help="consultar apenas a lixeira")
-        sub.add_argument("--categoria", "-c", choices=["tarefa", "registro"], help="só notas desta categoria")
+        sub.add_argument("--categoria", "-c", metavar="NOME", help="só notas desta categoria")
     for name, desc in (("new", "criar pelo editor ou entrada padrão"),
                        ("edit", "editar pelo editor ou com --stdin")):
         sub = command(name, desc, name == "edit")
@@ -84,10 +84,11 @@ def parse(argv):
     sub.add_argument("itens", nargs="*", type=int, metavar="N", help="número do item; sem número, lista os itens")
     sub.add_argument("--desmarcar", action="store_true", help="desmarcar em vez de alternar")
     sub = command("categoria", "definir a categoria de uma nota", True)
-    sub.add_argument("valor", choices=["tarefa", "registro", "nenhuma"], metavar="tarefa|registro|nenhuma")
+    sub.add_argument("valor", metavar="CATEGORIA", help="tarefa, registro, nenhuma ou um nome novo")
+    command("categorias", "listar as categorias e quantas notas há em cada")
     sub = command("exportar", "exportar notas num ZIP: uma pasta por nota com nota.md e o áudio")
     sub.add_argument("ids", nargs="*", metavar="ID", help="notas a exportar (padrão: todas)")
-    sub.add_argument("--categoria", "-c", choices=["tarefa", "registro"], help="só notas desta categoria")
+    sub.add_argument("--categoria", "-c", metavar="NOME", help="só notas desta categoria")
     sub.add_argument("-o", "--output", metavar="ARQUIVO.zip", type=Path)
     command("mcp", "servidor MCP local (stdio) para assistentes lerem e escreverem notas")
     command("ouvir", "ouvir o áudio de uma nota gravada neste computador", True)
@@ -332,7 +333,7 @@ def display_list(store, args):
     import nota_meta
     category = getattr(args, "categoria", None)
     if category:
-        rows = [note for note in rows if nota_meta.get(note["body"], "categoria") == category]
+        rows = [note for note in rows if nota_meta.same_category(note["body"], category)]
     if args.cmd == "list":
         # Pela criação: editar ou resumir uma nota não muda o lugar dela na lista.
         rows = sorted(rows, key=nota_meta.created, reverse=True)
@@ -495,7 +496,10 @@ def execute(store, args):
         note = store.find(args.id)
         if note["deleted"] or note["conflictOf"]:
             raise Problem("Restaure a nota ou resolva o conflito antes de alterá-la.", 3)
-        value = "" if args.valor == "nenhuma" else args.valor
+        try:
+            value = nota_meta.category_name(args.valor)
+        except ValueError:
+            raise Problem("Categoria inválida: até 40 caracteres, sem ‘:’ nem ‘#’.", 2) from None
         body = nota_meta.update(note["body"], created=nota_meta.stamp(nota_meta.created(note)), categoria=value)
         if value == "tarefa":
             body = nota_meta.convert_tasks(body)
@@ -503,6 +507,15 @@ def execute(store, args):
             store.change(note, note["title"], body, False)
             opportunistic(store, args)
         print(safe(note["displayTitle"]), "·", args.valor.capitalize())
+        return
+    if args.cmd == "categorias":
+        import nota_meta
+        found = nota_meta.categories(store.listing())
+        if args.json:
+            output([{"nome": name, "notas": count} for name, count in found])
+        else:
+            for name, count in found:
+                print(f"{count:>4}  {safe(name)}")
         return
     if args.cmd in ("concluir", "marcar"):
         import nota_meta
@@ -540,7 +553,7 @@ def execute(store, args):
         else:
             notes = [n for n in store.listing() if not n["conflictOf"]]
         if args.categoria:
-            notes = [n for n in notes if nota_meta.get(n["body"], "categoria") == args.categoria]
+            notes = [n for n in notes if nota_meta.same_category(n["body"], args.categoria)]
         if not notes:
             raise Problem("Nenhuma nota para exportar.", 2)
         notes.sort(key=nota_meta.created)

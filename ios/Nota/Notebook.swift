@@ -228,6 +228,31 @@ final class Notebook: ObservableObject {
         }
     }
 
+    /// Categorias padrão, as usadas em alguma nota e as criadas aqui, em ordem alfabética depois das padrão.
+    var categories: [NoteCategory] {
+        var found = Set<NoteCategory>()
+        for note in notes.values where !note.isTrashed { if let category = note.category { found.insert(category) } }
+        for name in settings.categories ?? [] { if let category = NoteCategory(name) { found.insert(category) } }
+        let custom = found.subtracting(NoteCategory.builtIn)
+            .sorted { $0.label.localizedStandardCompare($1.label) == .orderedAscending }
+        return NoteCategory.builtIn + custom
+    }
+
+    @discardableResult
+    func createCategory(_ name: String) -> NoteCategory? {
+        guard let category = NoteCategory(name) else {
+            alert = "Use até 40 caracteres, sem “:” nem “#”."
+            return nil
+        }
+        if !categories.contains(category) {
+            perform { db in try db.configure { $0.categories = ($0.categories ?? []) + [category.rawValue] } }
+        }
+        return categories.first { $0 == category } ?? category
+    }
+
+    /// Notas à espera do nome de uma categoria nova (nil quando não há pedido).
+    @Published var naming: [String]?
+
     func setCompleted(_ done: Bool, of id: String) {
         guard let note = notes[id], note.isCompleted != done, !note.deleted else { return }
         edit(id) { $0.complete(done) }

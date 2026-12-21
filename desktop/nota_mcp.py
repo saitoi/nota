@@ -14,8 +14,9 @@ from nota_store import Problem, Store, home
 
 VERSIONS = ("2025-06-18", "2025-03-26", "2024-11-05")
 
-CATEGORY = {"type": "string", "enum": list(nota_meta.CATEGORIES),
-            "description": "tarefa (coisas a fazer) ou registro (relatos, ideias, recordações)"}
+CATEGORY = {"type": "string",
+            "description": "tarefa (coisas a fazer), registro (relatos, ideias) ou outra criada pelo usuário "
+                           "(veja listar_categorias)"}
 
 TOOLS = [
     {"name": "listar_notas", "description": "Lista as notas mais recentes, com id, data, categoria e linha-resumo.",
@@ -39,10 +40,12 @@ TOOLS = [
          "id": {"type": "string"}, "texto": {"type": "string"},
          "itens_resumo": {"type": "string", "description": "itens novos, um por linha"}},
          "required": ["id", "texto"]}},
+    {"name": "listar_categorias", "description": "Lista as categorias e quantas notas há em cada.",
+     "inputSchema": {"type": "object", "properties": {}}},
     {"name": "definir_categoria", "description": "Define ou remove a categoria de uma nota.",
      "inputSchema": {"type": "object", "properties": {
          "id": {"type": "string"},
-         "categoria": {"type": "string", "enum": list(nota_meta.CATEGORIES) + ["nenhuma"]}},
+         "categoria": {"type": "string", "description": "nome da categoria (cria se não existir) ou nenhuma"}},
          "required": ["id", "categoria"]}},
     {"name": "concluir_nota", "description": "Conclui (ou reabre) uma nota de tarefa inteira, marcando (ou desmarcando) todos os itens.",
      "inputSchema": {"type": "object", "properties": {
@@ -81,9 +84,11 @@ def sync_quietly():
 def call(store, name, args):
     if name == "listar_notas":
         notes = [n for n in store.listing(bool(args.get("lixeira")))
-                 if not args.get("categoria") or nota_meta.get(n["body"], "categoria") == args["categoria"]]
+                 if not args.get("categoria") or nota_meta.same_category(n["body"], args["categoria"])]
         notes.sort(key=nota_meta.created, reverse=True)
         return [brief(n) for n in notes[:int(args.get("limite") or 30)]]
+    if name == "listar_categorias":
+        return [{"nome": n, "notas": c} for n, c in nota_meta.categories(store.listing())]
     if name == "buscar_notas":
         return [brief(n) for n in store.listing(query=str(args["consulta"]))][:50]
     if name == "ler_nota":
@@ -93,11 +98,12 @@ def call(store, name, args):
     if name == "criar_nota":
         body = str(args["texto"])
         if args.get("categoria"):
-            if args["categoria"] not in nota_meta.CATEGORIES:
-                raise Problem("Categoria inválida.", 2)
-            body = nota_meta.update(body, created=nota_meta.stamp(datetime.now(timezone.utc)),
-                                    categoria=args["categoria"])
-            if args["categoria"] == "tarefa":
+            try:
+                value = nota_meta.category_name(args["categoria"])
+            except ValueError:
+                raise Problem("Categoria inválida.", 2) from None
+            body = nota_meta.update(body, created=nota_meta.stamp(datetime.now(timezone.utc)), categoria=value)
+            if value == "tarefa":
                 body = nota_meta.convert_tasks(body)
         note = store.new(str(args.get("titulo") or ""), body)
         sync_quietly()
@@ -126,9 +132,10 @@ def call(store, name, args):
                 rest = rest.rstrip() + "\n\n" + text if rest.strip() else text
             body = nota_meta.join(pairs, rest)
         else:
-            value = "" if args["categoria"] == "nenhuma" else args["categoria"]
-            if value and value not in nota_meta.CATEGORIES:
-                raise Problem("Categoria inválida.", 2)
+            try:
+                value = nota_meta.category_name(args["categoria"])
+            except ValueError:
+                raise Problem("Categoria inválida.", 2) from None
             body = nota_meta.update(note["body"], created=nota_meta.stamp(nota_meta.created(note)), categoria=value)
             if value == "tarefa":
                 body = nota_meta.convert_tasks(body)

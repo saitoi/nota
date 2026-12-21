@@ -54,7 +54,29 @@ class Tasks(unittest.TestCase):
         self.assertIsNone(nota_meta.get(nota_meta.complete(done, False), "concluida"))
 
 
+class Categories(unittest.TestCase):
+    def test_custom_names(self):
+        self.assertEqual(nota_meta.category_name(" Tarefas "), "tarefa")
+        self.assertEqual(nota_meta.category_name("Nenhuma"), "")
+        self.assertEqual(nota_meta.category_name("Ideias  de   app"), "Ideias de app")
+        with self.assertRaises(ValueError):
+            nota_meta.category_name("a: b")
+        body = "---\ncategoria: Saúde\n---\n\nx"
+        self.assertTrue(nota_meta.same_category(body, "saude"))
+        notes = [{"body": body}, {"body": "---\ncategoria: tarefa\n---\n\ny"}, {"body": "z"}]
+        self.assertEqual(nota_meta.categories(notes), [("tarefa", 1), ("registro", 0), ("Saúde", 1)])
+
+
 class Commands(Isolated):
+    def test_custom_category_command(self):
+        note = self.call("new", "Consulta marcada")
+        self.call("categoria", note["id"], "Saúde", raw=True)
+        self.assertEqual(nota_meta.get(self.call("show", note["id"])["body"], "categoria"), "Saúde")
+        self.assertIn("Saúde", self.call("categorias", raw=True).decode())
+        listing = self.call("list", "--offline", "-c", "saude", raw=True).decode()
+        self.assertIn(note["id"][:8], listing)
+        self.call("categoria", note["id"], "x:y", code=2)
+
     def test_complete_and_mark_commands(self):
         note = self.call("new", "--stdin", data=BODY.encode())
         self.call("marcar", note["id"], "1")

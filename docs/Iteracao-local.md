@@ -175,3 +175,18 @@ A transcrição e o resumo continuam locais.
 
 Validação: servidor 17 testes, CLI 35, iOS 36. No iPhone real, os 11 áudios chegaram ao VPS
 (3,2 MB), cada um como `audio.m4a` AAC na pasta da sua nota.
+
+## Categorias livres, assistente local e busca BM25 (21/12/2026)
+
+- Categorias: além de tarefa e registro, o titular cria as suas (menu Categoria › Nova categoria…, filtro no
+  topo da lista, seleção múltipla para agrupar). As usadas viajam nas notas; as criadas sem notas ficam no aparelho.
+- Assistente (✨ na barra inferior): Foundation Models com ferramentas (buscarNotas, listarNotas, lerNota,
+  concluirNotas, definirCategoria, criarCategoria, marcarItem, criarNota). O modelo vê só referências curtas
+  (n1, n2…), títulos, linhas-resumo, resumos e itens; nunca o banco inteiro nem a transcrição. Não há ferramenta
+  de exclusão. Cada ação aparece na conversa e abre a nota ao tocar.
+- Busca do assistente: BM25 em memória (título com peso 2, linha e texto), sem acentos, sem palavras vazias e
+  com variações da mesma raiz (compras ↔ comprar). O próprio modelo expande a consulta com sinônimos antes de
+  chamar a ferramenta, o que cobre parte do ganho de uma busca semântica sem custo de memória.
+- Puxar a lista para baixo no topo (como para atualizar) abre a busca.
+- Voz no assistente: o microfone grava, o Whisper do app transcreve no aparelho e o pedido é enviado; quando o
+  pedido vem por voz, a resposta é lida em voz alta (AVSpeechSynthesizer, pt-BR). O áudio do pedido é apagado.

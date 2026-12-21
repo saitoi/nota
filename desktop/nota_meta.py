@@ -170,3 +170,44 @@ def finish(body, done=True):
 
 def complete(body, done=True):
     return update(body, concluida=(get(body, "concluida") or stamp(datetime.now(timezone.utc))) if done else "")
+
+
+def fold(text):
+    """Chave de comparação: sem acentos nem maiúsculas."""
+    import unicodedata
+    value = unicodedata.normalize("NFKD", text or "")
+    return "".join(c for c in value if not unicodedata.combining(c)).casefold().strip()
+
+
+def category_name(value):
+    """Normaliza o nome de uma categoria. "Tarefas" vira "tarefa"; vazio ou "nenhuma" vira "".
+    Levanta ValueError para nomes inválidos (mais de 40 caracteres, ':' ou '#')."""
+    name = " ".join((value or "").split())
+    key = fold(name)
+    if key in ("", "nenhuma"):
+        return ""
+    if key in ("tarefa", "tarefas"):
+        return "tarefa"
+    if key in ("registro", "registros"):
+        return "registro"
+    if len(name) > 40 or ":" in name or "#" in name:
+        raise ValueError(name)
+    return name
+
+
+def same_category(body, value):
+    return fold(get(body, "categoria") or "") == fold(category_name(value))
+
+
+def categories(notes):
+    """[(nome, quantidade)]: as padrão primeiro, depois as usadas nas notas, em ordem alfabética."""
+    counts = {}
+    names = {fold(c): c for c in CATEGORIES}
+    for note in notes:
+        value = get(note["body"], "categoria")
+        if value:
+            key = fold(value)
+            names.setdefault(key, value)
+            counts[key] = counts.get(key, 0) + 1
+    order = [fold(c) for c in CATEGORIES] + sorted(k for k in names if k not in [fold(c) for c in CATEGORIES])
+    return [(names[k], counts.get(k, 0)) for k in order]

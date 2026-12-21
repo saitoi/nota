@@ -202,3 +202,17 @@ nota concluir ID        # conclui a nota e marca todos os itens (--desfazer reab
 
 Marcar o último item pendente conclui a nota; desmarcar um item a reabre e mantém os outros marcados. A conclusão fica no cabeçalho
 como `concluida: <data>`. No MCP: `marcar_item` e `concluir_nota`.
+
+### Categorias
+
+Além de `tarefa` e `registro`, qualquer nome serve (até 40 caracteres, sem `:` nem `#`). A categoria fica no
+cabeçalho da nota e viaja pela sincronização; acentos e maiúsculas não diferenciam.
+
+```bash
+nota categoria ID "Saúde"     # cria a categoria se ainda não existir
+nota categorias               # lista as categorias e quantas notas há em cada
+nota list -c saude            # filtra pela categoria
+```
+
+No MCP: `listar_categorias`, e `definir_categoria`/`criar_nota` aceitam nomes novos.
+
