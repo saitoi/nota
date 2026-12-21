@@ -33,17 +33,23 @@ final class Assistant: ObservableObject {
     @Published private(set) var listening = false
     @Published private(set) var transcribing = false
     @Published private(set) var listeningSince = Date()
-    @Published private(set) var speaking = false
-    /// O painel está aberto: depois de cada resposta falada, volta a ouvir.
+    /// O painel está aberto: depois de cada resposta, volta a ouvir.
     var conversing = false
+    /// Mostra notas filtradas na lista (a tela principal fecha o painel e filtra).
+    var present: ((_ ids: [String]) -> Void)?
+    /// Neste pedido as notas foram mostradas na tela: sem balão de resposta.
+    private var presented = false
+    /// Resposta pronta de uma ferramenta (a lista do que o assistente faz), no lugar da do modelo.
+    private var fixedReply: String?
+    /// Fechou para mostrar notas: a conversa continua na próxima abertura ("apaga essas").
+    private var keepContext = false
+    /// Escuta que recomeçou sozinha após uma resposta: se ninguém falar, para sem aviso.
+    private var autoListen = false
     private var recorder: Recorder?
     private var voiceFolder: URL?
     private var quietest: Float = 0
     private var loudest: Float = -120
     private var quietSince: Date?
-    private let speaker = AVSpeechSynthesizer()
-    private let speech = SpeechEnd()
-    private var resumeAfterSpeech = false
     weak var book: Notebook?
     private var session: LanguageModelSession?
     private var refs = [String: String]()
@@ -108,24 +114,27 @@ final class Assistant: ObservableObject {
         let today = Date().formatted(.dateTime.weekday(.wide).day().month(.wide).year())
         let categories = (book?.categories ?? NoteCategory.builtIn).map(\.label).joined(separator: ", ")
         let tools: [any Tool] = [
-            FindNotes(assistant: self), ListNotes(assistant: self), ReadNote(assistant: self),
+            ShowNotes(assistant: self), FindNotes(assistant: self), ListNotes(assistant: self), ReadNote(assistant: self),
             CompleteNotes(assistant: self), CategorizeNotes(assistant: self), CreateCategory(assistant: self),
-            CheckItem(assistant: self), CreateNote(assistant: self),
+            CheckItem(assistant: self), CreateNote(assistant: self), MergeNotes(assistant: self),
             DeleteNotes(assistant: self), DeleteCategories(assistant: self), Undo(assistant: self),
+            Capabilities(assistant: self),
         ]
         let session = LanguageModelSession(tools: tools, instructions: """
             Você é o assistente do app Nota e organiza as notas do usuário. Hoje é \(today). \
             Faça o que for pedido na hora, usando as ferramentas, sem pedir confirmação e sem perguntar \
             se deve fazer. Nunca invente notas, referências ou resultados. As notas são citadas por \
             referências como n1 e n2, que só existem depois de buscarNotas ou listarNotas: para agir sobre \
-            notas pelo assunto, busque e aja em seguida com as referências encontradas. Se o pedido estiver \
+            notas pelo assunto, busque e aja em seguida com as referências encontradas. Quando o usuário só \
+            quiser buscar, achar, ver ou mostrar notas, use mostrarNotas e não escreva resposta. Se perguntar \
+            o que você sabe fazer, use ajuda. Para juntar notas numa só, use juntarNotas. Se o pedido estiver \
             no plural ou disser todas, aja em todas as que correspondem; se for no singular, use a mais \
             relevante. Só pergunte algo quando a busca não encontrar nada. Apagar notas as move para \
             Excluídas, onde podem ser recuperadas; se o usuário pedir para desfazer, use desfazer. \
             Só crie uma categoria nova quando o usuário disser que é nova. Categorias existentes: \(categories). A categoria \
-            Tarefas tem itens marcáveis e pode ser concluída. A resposta será lida em voz alta: responda em \
-            português do Brasil, em uma ou duas frases curtas, sem listas nem markdown, dizendo o que mudou \
-            e citando as notas pelo título, nunca pela referência.
+            Tarefas tem itens marcáveis e pode ser concluída. Responda por escrito em português do Brasil, \
+            em uma ou duas frases curtas, sem listas nem markdown, dizendo o que mudou e citando as notas \
+            pelo título, nunca pela referência.
             """)
         session.prewarm()
         return session
@@ -140,7 +149,6 @@ final class Assistant: ObservableObject {
     /// Começa a ouvir. Para sozinho quando você fica em silêncio depois de falar.
     func listen() async {
         guard !listening, !transcribing, !busy, let book, book.recordingID == nil else { return }
-        silence()
         book.player.stop()
         guard await AVAudioApplication.requestRecordPermission() else {
             messages.append(Message(kind: .problem, text: "Permita o microfone em Ajustes › Nota para falar com o assistente."))
@@ -188,7 +196,7 @@ final class Assistant: ObservableObject {
         }
         if !spoke, elapsed > 8 {
             finishListening(send: false)
-            messages.append(Message(kind: .problem, text: "Não ouvi nada. Toque para falar."))
+            if !autoListen { messages.append(Message(kind: .problem, text: "Não ouvi nada. Toque para falar.")) }
         }
         if elapsed > 60 { finishListening(send: true) }
     }
@@ -225,47 +233,26 @@ final class Assistant: ObservableObject {
         }
     }
 
-    /// Lê a resposta em voz alta; com resume, volta a ouvir quando terminar.
-    private func speak(_ text: String, resume: Bool) {
-        guard conversing else { return }
-        let session = AVAudioSession.sharedInstance()
-        if session.category != .playAndRecord {
-            try? session.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .duckOthers])
-        }
-        try? session.setActive(true)
-        speech.finished = { [weak self] completed in
-            Task { @MainActor in
-                guard let self else { return }
-                self.speaking = false
-                if !self.conversing {
-                    try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
-                }
-                if completed, self.resumeAfterSpeech, self.conversing { await self.listen() }
-            }
-        }
-        speaker.delegate = speech
-        resumeAfterSpeech = resume
-        let utterance = AVSpeechUtterance(string: text)
-        utterance.voice = AVSpeechSynthesisVoice(language: "pt-BR")
-        speaking = true
-        speaker.speak(utterance)
-    }
-
-    func silence() {
-        resumeAfterSpeech = false
-        if speaker.isSpeaking { speaker.stopSpeaking(at: .immediate) }
-        speaking = false
-    }
-
-    /// Um toque no painel: para de ouvir e envia, interrompe a fala, ou começa a ouvir.
+    /// Um toque no painel: para de ouvir e envia, ou começa a ouvir.
     func tap() {
+        autoListen = false
         if listening { finishListening(send: true) }
-        else if speaking { silence(); Task { await listen() } }
         else if !busy && !transcribing { Task { await listen() } }
     }
 
+    /// Mostra as notas na lista principal e fecha o painel, guardando a conversa.
+    func show(_ ids: [String]) {
+        presented = true
+        keepContext = true
+        present?(ids)
+    }
+
+    /// Texto que aparece como resposta, sem passar pelo modelo.
+    func answer(_ text: String) { fixedReply = text }
+
     func open() {
         conversing = true
+        autoListen = false
         prepare()
         LocalSpeech.keepLoaded(true)
         if Assistant.unavailable == nil { Task { await listen() } }
@@ -273,14 +260,19 @@ final class Assistant: ObservableObject {
 
     func close() {
         conversing = false
-        reset()
+        if keepContext {
+            keepContext = false
+            finishListening(send: false)
+            messages.removeAll()
+        } else {
+            reset()
+        }
         LocalSpeech.keepLoaded(false)
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
     }
 
     func reset() {
         finishListening(send: false)
-        silence()
         session = nil
         messages.removeAll()
         refs.removeAll()
@@ -292,6 +284,8 @@ final class Assistant: ObservableObject {
         guard !prompt.isEmpty, !busy else { return }
         messages.append(Message(kind: .user, text: prompt))
         busy = true
+        presented = false
+        fixedReply = nil
         Task {
             defer { busy = false }
             if let reason = Assistant.unavailable {
@@ -302,15 +296,13 @@ final class Assistant: ObservableObject {
                 let session = self.session ?? makeSession()
                 self.session = session
                 let reply = try await session.respond(to: prompt)
-                messages.append(Message(kind: .reply, text: reply.content))
-                speak(reply.content, resume: true)
+                finish(reply.content)
             } catch LanguageModelSession.GenerationError.exceededContextWindowSize {
                 // A memória do modelo no aparelho é curta: recomeça mantendo as referências já dadas.
                 self.session = makeSession()
                 do {
                     let reply = try await self.session!.respond(to: prompt)
-                    messages.append(Message(kind: .reply, text: reply.content))
-                    speak(reply.content, resume: true)
+                    finish(reply.content)
                 } catch {
                     messages.append(Message(kind: .problem, text: "Não consegui concluir. Tente um pedido mais curto."))
                 }
@@ -320,6 +312,15 @@ final class Assistant: ObservableObject {
                 messages.append(Message(kind: .problem, text: "Não consegui responder agora. Tente de novo."))
             }
         }
+    }
+
+    /// Só texto, sem voz. Notas mostradas na tela dispensam o balão; depois, volta a ouvir.
+    private func finish(_ reply: String) {
+        if !presented { messages.append(Message(kind: .reply, text: fixedReply ?? reply)) }
+        fixedReply = nil
+        guard conversing, !presented else { return }
+        autoListen = true
+        Task { await listen() }
     }
 }
 
@@ -567,6 +568,98 @@ struct DeleteCategories: Tool {
     }
 }
 
+struct ShowNotes: Tool {
+    let assistant: Assistant
+    let name = "mostrarNotas"
+    let description = "Mostra na tela, como um filtro da lista, as notas sobre um assunto, de uma categoria ou as tarefas pendentes."
+
+    @Generable
+    struct Arguments {
+        @Guide(description: "Palavras-chave do assunto, com sinônimos; vazio para mostrar por categoria")
+        var consulta: String
+        @Guide(description: "Nome de categoria para restringir, ou vazio")
+        var categoria: String?
+        @Guide(description: "true para só tarefas não concluídas")
+        var pendentes: Bool
+    }
+
+    @MainActor
+    func call(arguments: Arguments) async throws -> String {
+        guard let book = assistant.book else { return "Notas indisponíveis." }
+        let category = NoteCategory(arguments.categoria)
+        func fits(_ note: Note) -> Bool {
+            !note.isTrashed && (category == nil || note.category == category)
+                && (!arguments.pendentes || (note.category == .tarefa && !note.isCompleted))
+        }
+        let notes: [Note]
+        if SearchTerms.tokens(arguments.consulta).isEmpty {
+            notes = book.notes.values.filter(fits).sorted { $0.modified > $1.modified }
+        } else {
+            notes = await book.find(arguments.consulta, limit: 60).compactMap { book.notes[$0.id] }.filter(fits)
+        }
+        guard !notes.isEmpty else { return "Nenhuma nota encontrada. Diga isso ao usuário." }
+        // As referências ficam para um pedido seguinte ("apaga essas").
+        let listed = notes.prefix(8).map(assistant.describe).joined(separator: "\n")
+        assistant.show(notes.map(\.id))
+        return "Na tela, \(notes.count) nota(s):\n" + listed
+    }
+}
+
+struct Capabilities: Tool {
+    let assistant: Assistant
+    let name = "ajuda"
+    let description = "Diz o que o assistente sabe fazer."
+
+    @Generable
+    struct Arguments {}
+
+    static let text = """
+        Posso:
+        • mostrar notas de um assunto, de uma categoria ou as tarefas pendentes
+        • criar notas e listas de tarefas
+        • marcar itens e concluir ou reabrir tarefas
+        • ler o resumo e os itens de uma nota
+        • mudar a categoria de notas e criar ou apagar categorias
+        • juntar duas ou mais notas numa só
+        • apagar notas e desfazer a última exclusão
+        """
+
+    @MainActor
+    func call(arguments: Arguments) async throws -> String {
+        assistant.answer(Self.text)
+        return Self.text
+    }
+}
+
+struct MergeNotes: Tool {
+    let assistant: Assistant
+    let name = "juntarNotas"
+    let description = "Junta duas ou mais notas numa nova, com todo o texto de cada uma; as originais vão para Excluídas."
+
+    @Generable
+    struct Arguments {
+        @Guide(description: "Referências das notas, como n1, na ordem desejada")
+        var notas: [String]
+        @Guide(description: "Título curto que cubra os assuntos de todas")
+        var titulo: String
+    }
+
+    @MainActor
+    func call(arguments: Arguments) async throws -> String {
+        guard let book = assistant.book else { return "Notas indisponíveis." }
+        var ids = [String]()
+        for ref in arguments.notas {
+            guard let note = assistant.note(ref) else { return notFound }
+            if !ids.contains(note.id) { ids.append(note.id) }
+        }
+        guard ids.count >= 2 else { return "Indique pelo menos duas notas para juntar." }
+        guard let merged = book.merge(ids, title: arguments.titulo) else { return "Não foi possível juntar as notas." }
+        let title = book.notes[merged.id]?.heading ?? arguments.titulo
+        assistant.log("Juntadas \(ids.count) notas em: " + title, note: merged.id, undo: merged.undo)
+        return "Nova nota \(assistant.ref(merged.id)) “\(title)” com \(ids.count) notas; as originais foram para Excluídas."
+    }
+}
+
 struct Undo: Tool {
     let assistant: Assistant
     let name = "desfazer"
@@ -777,7 +870,6 @@ struct AssistantPanel: View {
         if assistant.listening { return "Ouvindo…" }
         if assistant.transcribing { return "Entendendo…" }
         if assistant.busy { return "Pensando…" }
-        if assistant.speaking { return "Toque para interromper" }
         return "Toque para falar"
     }
 
@@ -794,7 +886,7 @@ struct AssistantPanel: View {
             .accessibilityLabel("Fechar assistente")
             Button { assistant.tap() } label: {
                 HStack(spacing: 12) {
-                    VoiceBars(meter: assistant.meter, active: assistant.listening || assistant.speaking)
+                    VoiceBars(meter: assistant.meter, active: assistant.listening)
                         .foregroundStyle(assistant.listening ? Color.red : Color.accentColor)
                     Text(status).contentTransition(.opacity)
                     Spacer(minLength: 0)
@@ -834,13 +926,6 @@ private struct VoiceBars: View {
         .animation(.easeOut(duration: 0.12), value: level)
         .animation(.snappy, value: active)
     }
-}
-
-/// Avisa quando a leitura em voz alta termina (completed) ou é interrompida.
-final class SpeechEnd: NSObject, AVSpeechSynthesizerDelegate, @unchecked Sendable {
-    var finished: (@Sendable (Bool) -> Void)?
-    func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) { finished?(true) }
-    func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) { finished?(false) }
 }
 
 /// Três pontos pulsando enquanto o modelo pensa.

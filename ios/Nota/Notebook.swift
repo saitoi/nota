@@ -185,6 +185,40 @@ final class Notebook: ObservableObject {
         show(count == 1 ? "Movida para Excluídas" : "\(count) notas movidas para Excluídas", undo: undo)
     }
 
+    /// Junta notas numa nova, com todo o texto, na ordem dada. As originais vão para Excluídas com o
+    /// áudio e as imagens; desfazer devolve as originais e tira a nova. Com notas de voz resumidas, a nova
+    /// guarda resumos e transcrições lado a lado e um resumo único é refeito no aparelho.
+    func merge(_ ids: [String], title: String) -> (id: String, undo: @MainActor () -> Void)? {
+        let sources = ids.compactMap { notes[$0] }.filter { !$0.isTrashed }
+        guard sources.count >= 2, let id = newText() else { return nil }
+        func section(_ note: Note, _ text: String) -> String {
+            "### " + note.heading + "\n\n" + text.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        let summarized = sources.contains { SummarizedBody($0.body) != nil }
+        let content: String
+        if summarized {
+            let summary = sources.map { section($0, SummarizedBody($0.body)?.summary ?? $0.content) }
+            let transcript = sources.map { section($0, $0.summarySource) }
+            content = SummarizedBody(summary: summary.joined(separator: "\n\n"),
+                                     transcript: transcript.joined(separator: "\n\n")).markdown
+        } else {
+            content = sources.map { section($0, $0.content) }.joined(separator: "\n\n")
+        }
+        let name = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        edit(id) { note in
+            note.title = name.isEmpty ? sources[0].heading : name
+            note.body = content
+        }
+        let kinds = Set(sources.map(\.category))
+        if kinds.count == 1, let kind = sources[0].category { setCategory(kind, of: id) }
+        let restore = trash(sources.map(\.id))
+        if summarized { summarize(id) }
+        return (id, { [weak self] in
+            _ = self?.trash([id])
+            restore?()
+        })
+    }
+
     func newText() -> String? {
         var id: String?
         perform { id = try $0.create().id }

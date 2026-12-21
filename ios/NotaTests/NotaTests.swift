@@ -715,6 +715,34 @@ final class NotaTests: XCTestCase {
         XCTAssertEqual(book.notes.values.filter { !$0.isTrashed }.count, 3)
     }
 
+    @MainActor
+    func testMergingNotesKeepsAllTextAndCanBeUndone() throws {
+        let book = Notebook()
+        let first = try XCTUnwrap(book.newText())
+        let second = try XCTUnwrap(book.newText())
+        book.edit(first) { $0.title = "Mercado"; $0.body = "- [ ] Arroz\n- [x] Café" }
+        book.edit(second) { $0.title = "Farmácia"; $0.body = "- [ ] Protetor solar" }
+        book.setCategory(.tarefa, of: first)
+        book.setCategory(.tarefa, of: second)
+        let merged = try XCTUnwrap(book.merge([first, second], title: "Compras da semana"))
+        let note = try XCTUnwrap(book.notes[merged.id])
+        XCTAssertEqual(note.title, "Compras da semana")
+        XCTAssertEqual(note.category, .tarefa, "mesma categoria das originais")
+        for text in ["### Mercado", "- [ ] Arroz", "- [x] Café", "### Farmácia", "- [ ] Protetor solar"] {
+            XCTAssertTrue(note.content.contains(text), text)
+        }
+        XCTAssertLessThan(note.content.range(of: "Mercado")!.lowerBound, note.content.range(of: "Farmácia")!.lowerBound)
+        XCTAssertEqual(TaskItem.items(of: note).count, 3)
+        XCTAssertTrue(book.notes[first]!.isTrashed)
+        XCTAssertTrue(book.notes[second]!.isTrashed)
+        XCTAssertNil(book.merge([first], title: "Só uma"))
+
+        merged.undo()
+        XCTAssertFalse(book.notes[first]!.isTrashed)
+        XCTAssertFalse(book.notes[second]!.isTrashed)
+        XCTAssertTrue(book.notes[merged.id]!.isTrashed)
+    }
+
     private func sampleNote(_ title: String, _ body: String) -> Note {
         var note = Note()
         note.title = title

@@ -48,6 +48,8 @@ struct Home: View {
     /// Notas com as palavras buscadas (nil sem busca) e, no modo híbrido, as ligadas ao assunto.
     @State private var matches: Set<String>?
     @State private var related = [String]()
+    /// Notas que o assistente mostrou (nil sem esse filtro).
+    @State private var found: Set<String>?
     /// Guardado sem observar: só o painel do assistente se redesenha enquanto ele ouve.
     @State private var assistant = Assistant()
     @State private var talking = false
@@ -77,6 +79,7 @@ struct Home: View {
             if let category = digest.category { used.insert(category) }
             guard filter == nil || digest.category == filter else { continue }
             if let matches, !matches.contains(note.id) { continue }
+            if let found, !found.contains(note.id) { continue }
             notes.append(note)
         }
         if let filter { used.insert(filter) }
@@ -271,6 +274,25 @@ struct Home: View {
         let days = shown.days
         return ScrollViewReader { proxy in
             List {
+                if let found {
+                    Button {
+                        withAnimation(.snappy) { self.found = nil }
+                    } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: "sparkles")
+                            Text(found.count == 1 ? "1 nota do assistente" : "\(found.count) notas do assistente")
+                            Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+                        }
+                        .font(.subheadline.weight(.medium))
+                        .padding(.horizontal, 14).padding(.vertical, 8)
+                        .glassEffect(.regular.interactive(), in: .capsule)
+                    }
+                    .buttonStyle(.plain)
+                    .frame(maxWidth: .infinity)
+                    .listRowSeparator(.hidden)
+                    .accessibilityLabel("Mostrar todas as notas")
+                    .accessibilityHint("Tira o filtro do assistente")
+                }
                 ForEach(days) { day in
                     Section {
                         ForEach(day.notes) { note in
@@ -530,6 +552,14 @@ struct Home: View {
             } else {
                 Button {
                     assistant.book = book
+                    assistant.present = { ids in
+                        withAnimation(.snappy) {
+                            search = ""
+                            filter = nil
+                            found = Set(ids)
+                            talking = false
+                        }
+                    }
                     withAnimation(.snappy) { talking = true }
                 } label: {
                     Image(systemName: "sparkles")
