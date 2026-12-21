@@ -29,6 +29,7 @@
 		B15000000000000000000003 /* Models in Resources */ = {isa = PBXBuildFile; fileRef = B15000000000000000000004 /* Models */; };
 		B15000000000000000000005 /* NotaTests/Fixtures in Resources */ = {isa = PBXBuildFile; fileRef = B15000000000000000000006 /* NotaTests/Fixtures */; };
 		C15000000000000000000001 /* FluidAudio in Frameworks */ = {isa = PBXBuildFile; productRef = C15000000000000000000002 /* FluidAudio */; };
+		C15000000000000000000011 /* TranscriptionLab.swift in Sources */ = {isa = PBXBuildFile; fileRef = C15000000000000000000012 /* TranscriptionLab.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -66,6 +67,7 @@
 		B15000000000000000000002 /* Vendor/whisper.xcframework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcframework; path = Vendor/whisper.xcframework; sourceTree = "<group>"; };
 		B15000000000000000000004 /* Models */ = {isa = PBXFileReference; lastKnownFileType = folder; path = Models; sourceTree = "<group>"; };
 		B15000000000000000000006 /* NotaTests/Fixtures */ = {isa = PBXFileReference; lastKnownFileType = folder; path = NotaTests/Fixtures; sourceTree = SOURCE_ROOT; };
+		C15000000000000000000012 /* TranscriptionLab.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TranscriptionLab.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -127,6 +129,7 @@
 				A150000000000000000000CF /* SettingsView.swift */,
 				A150000000000000000000D0 /* Sync.swift */,
 				A150000000000000000000D1 /* Transcription.swift */,
+				C15000000000000000000012 /* TranscriptionLab.swift */,
 				A150000000000000000000D2 /* Info.plist */,
 				A150000000000000000000D3 /* Assets.xcassets */,
 				A150000000000000000000D4 /* PrivacyInfo.xcprivacy */,
@@ -282,6 +285,7 @@
 				A150000000000000000002C3 /* SettingsView.swift in Sources */,
 				A150000000000000000002C4 /* Sync.swift in Sources */,
 				A150000000000000000002C5 /* Transcription.swift in Sources */,
+				C15000000000000000000011 /* TranscriptionLab.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

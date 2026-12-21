@@ -991,3 +991,120 @@ final class TranscriptionComparisonTests: XCTestCase {
         #endif
     }
 }
+
+/// Vários modelos nos mesmos áudios: sintéticos (limpos e com ruído fixo) e fala real pública
+/// (CORAA-MUPE, espontânea; MLS, audiolivros). Os reais vêm de ios/tools/baixar-audios-teste.py.
+/// Escolha os modelos com TEST_RUNNER_NOTA_LAB=parakeet-ptbr,apple (padrão: todos).
+final class ModelLabTests: XCTestCase {
+    private struct Sample {
+        let set: String
+        let name: String
+        let folder: URL
+        let reference: [String]
+        let seconds: Double
+    }
+
+    private func noisy(_ source: URL, into target: URL, seed: UInt64) throws {
+        try FileManager.default.createDirectory(at: target, withIntermediateDirectories: true)
+        var state = seed
+        func uniform() -> Float {
+            state = state &* 6364136223846793005 &+ 1442695040888963407
+            return Float(state >> 40) / Float(1 << 24)
+        }
+        for clip in try Clips.files(in: source) {
+            var samples = try AudioSamples.read(clip)
+            let power = samples.reduce(0) { $0 + $1 * $1 } / Float(samples.count)
+            let deviation = (power / pow(10, 1.0)).squareRoot()
+            for index in samples.indices {
+                let u1 = max(uniform(), Float.ulpOfOne), u2 = uniform()
+                samples[index] += deviation * (-2 * log(u1)).squareRoot() * cos(2 * .pi * u2)
+            }
+            let format = try XCTUnwrap(AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16000, channels: 1, interleaved: false))
+            let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(samples.count)))
+            buffer.frameLength = AVAudioFrameCount(samples.count)
+            samples.withUnsafeBufferPointer { buffer.floatChannelData![0].update(from: $0.baseAddress!, count: samples.count) }
+            let file = try AVAudioFile(forWriting: target.appendingPathComponent(clip.lastPathComponent),
+                                       settings: format.settings, commonFormat: .pcmFormatFloat32, interleaved: false)
+            try file.write(from: buffer)
+        }
+    }
+
+    private func samples() throws -> [Sample] {
+        let bundle = Bundle(for: Self.self)
+        let work = FileManager.default.temporaryDirectory.appendingPathComponent("lab-\(UUID().uuidString)")
+        addTeardownBlock { try? FileManager.default.removeItem(at: work) }
+        var result = [Sample]()
+        func load(_ subdirectory: String, _ set: (String) -> String?, noise: Bool) throws {
+            guard let root = bundle.url(forResource: subdirectory, withExtension: nil, subdirectory: "Fixtures") else { return }
+            let references = try JSONDecoder().decode([String: String].self,
+                                                      from: Data(contentsOf: root.appendingPathComponent("referencias.json")))
+            for (index, (name, text)) in references.sorted(by: { $0.key < $1.key }).enumerated() {
+                guard let kind = set(name) else { continue }
+                var folder = root.appendingPathComponent(name)
+                if noise {
+                    let target = work.appendingPathComponent("ruido-\(name)")
+                    try noisy(folder, into: target, seed: UInt64(index + 1))
+                    folder = target
+                }
+                result.append(Sample(set: kind, name: name, folder: folder,
+                                     reference: TranscriptionComparisonTests.words(text),
+                                     seconds: Clips.duration(try Clips.files(in: folder))))
+            }
+        }
+        try load("asr-real", { $0.hasPrefix("coraa") ? "real-espontanea" : "real-audiolivro" }, noise: false)
+        try load("asr", { $0.hasSuffix("-robotica") ? nil : "sintetica-limpa" }, noise: false)
+        try load("asr", { $0.hasSuffix("-robotica") ? nil : "sintetica-ruido" }, noise: true)
+        return result
+    }
+
+    func testCompareModels() async throws {
+        #if targetEnvironment(simulator)
+        throw XCTSkip("Medições só no iPhone.")
+        #else
+        let chosen = ProcessInfo.processInfo.environment["NOTA_LAB"].map { $0.split(separator: ",").map(String.init) }
+        let models = LabModel.allCases.filter { chosen?.contains($0.rawValue) ?? true }
+        let all = try samples()
+        print("NOTA-LAB amostras=\(all.count) audio=\(String(format: "%.0f", all.reduce(0) { $0 + $1.seconds }))s")
+        let clock = ContinuousClock()
+        func seconds(_ duration: Duration) -> Double {
+            Double(duration.components.seconds) + Double(duration.components.attoseconds) / 1e18
+        }
+        for model in models {
+            let lab = TranscriptionLab(model)
+            var downloading = 0.0
+            let total: Duration
+            do {
+                total = try await clock.measure { downloading = try await lab.prepare() }
+            } catch {
+                print("NOTA-LAB \(model.rawValue) FALHOU ao preparar: \(error)")
+                continue
+            }
+            print(String(format: "NOTA-LAB %@ download=%.1fs carga=%.1fs", model.rawValue, downloading, seconds(total) - downloading))
+            var sums: [String: (errors: Int, words: Int, time: Double, audio: Double)] = [:]
+            for sample in all {
+                var text = ""
+                let elapsed = await clock.measure {
+                    do { text = try await lab.transcribe(sample.folder) } catch { text = "" }
+                }
+                let wrong = TranscriptionComparisonTests.errors(sample.reference, TranscriptionComparisonTests.words(text))
+                let sum = sums[sample.set] ?? (0, 0, 0, 0)
+                sums[sample.set] = (sum.errors + wrong, sum.words + sample.reference.count, sum.time + seconds(elapsed), sum.audio + sample.seconds)
+                print(String(format: "NOTA-LAB-ITEM %@ %@ %@ wer=%.1f%% | %@", model.rawValue, sample.set, sample.name,
+                             100 * Double(wrong) / Double(max(1, sample.reference.count)), text.replacingOccurrences(of: "\n", with: " ")))
+            }
+            for (set, sum) in sums.sorted(by: { $0.key < $1.key }) {
+                print(String(format: "NOTA-LAB TOTAL %@ %@ wer=%.2f%% (%d/%d) tempo=%.1fs audio=%.0fs", model.rawValue, set,
+                             100 * Double(sum.errors) / Double(sum.words), sum.errors, sum.words, sum.time, sum.audio))
+            }
+        }
+        #endif
+    }
+
+    /// Apaga do iPhone os modelos baixados só para a comparação (o Cohere dos Ajustes fica).
+    /// Rode com TEST_RUNNER_NOTA_LAB_CLEAN=1.
+    func testCleanLabModels() throws {
+        guard ProcessInfo.processInfo.environment["NOTA_LAB_CLEAN"] == "1" else { throw XCTSkip("Defina NOTA_LAB_CLEAN=1.") }
+        try TranscriptionLab.clean()
+        print("NOTA-LAB limpo")
+    }
+}

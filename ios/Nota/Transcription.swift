@@ -93,7 +93,7 @@ enum AudioSamples {
 #if canImport(whisper)
 import whisper
 
-private actor EmbeddedWhisper {
+actor EmbeddedWhisper {
     static let shared = EmbeddedWhisper()
     /// O modelo (~550 MB) fica carregado enquanto o assistente está aberto e por um minuto depois do
     /// último uso; cada transcrição tem o próprio estado, então um pedido ao assistente pode passar
@@ -404,6 +404,36 @@ enum LocalSpeech {
             throw Notice("O aparelho não oferece transcrição local em português do Brasil.")
         }
         return available
+    }
+
+    /// Só o SpeechTranscriber da Apple (sem o Whisper), baixando o português se faltar. Usado na comparação de modelos.
+    private static func appleEngine() async throws -> Engine {
+        guard SpeechTranscriber.isAvailable,
+              let local = await SpeechTranscriber.supportedLocale(equivalentTo: locale), matches(local) else {
+            throw Notice("O SpeechTranscriber não oferece português do Brasil neste aparelho.")
+        }
+        let engine = Engine.speech(SpeechTranscriber(locale: local, transcriptionOptions: [],
+                                                     reportingOptions: [], attributeOptions: []))
+        if await AssetInventory.status(forModules: [engine.module]) != .installed,
+           let request = try await AssetInventory.assetInstallationRequest(supporting: [engine.module]) {
+            try await request.downloadAndInstall()
+        }
+        return engine
+    }
+
+    static func installApple() async throws { _ = try await appleEngine() }
+
+    static func transcribeWithApple(_ folder: URL) async throws -> String {
+        let engine = try await appleEngine()
+        let clips = try Clips.readable(in: folder)
+        let scratch = FileManager.default.temporaryDirectory.appendingPathComponent("juncao-\(newID()).caf")
+        defer { try? FileManager.default.removeItem(at: scratch) }
+        guard var url = clips.files.first else { throw Notice("Gravação vazia.") }
+        if clips.files.count > 1 {
+            try Clips.join(clips.files, to: scratch)
+            url = scratch
+        }
+        return try await engine.read(AVAudioFile(forReading: url))
     }
 
     /// Primeiro modelo ggml-*.bin incluído em Models. Trocar o modelo é só substituir o arquivo.
