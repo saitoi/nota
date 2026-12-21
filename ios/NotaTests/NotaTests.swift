@@ -344,4 +344,15 @@ final class NotaTests: XCTestCase {
         let capture = try recording.create(voice: true).id
         XCTAssertFalse(try Ledger(root: root).recover().contains(capture))
     }
+
+    func testRowPreviewSkipsMarkdownHeadingsAndStartsWithSummary() {
+        var note = Note()
+        note.title = "Reunião"
+        note.body = SummarizedBody(summary: "Decidir a pauta.", transcript: "Fala completa.").markdown
+        XCTAssertEqual(note.preview, "Decidir a pauta.")
+        note.title = ""
+        note.body = "# Ideia\nDetalhe"
+        XCTAssertEqual(note.heading, "Ideia")
+        XCTAssertEqual(note.preview, "Detalhe")
+    }
 }

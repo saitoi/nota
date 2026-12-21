@@ -182,9 +182,17 @@ struct Note: Identifiable, Codable {
         if let first = lines.first { return first }
         return voice == nil ? "Sem título" : "Nota de voz"
     }
+    /// Linhas úteis para a lista: no resumo aceito, começa pelo resumo; marcadores de título Markdown são omitidos.
     var lines: [String] {
-        body.prefix(1600).split(whereSeparator: { $0.isNewline })
-            .map { String($0).trimmingCharacters(in: .whitespaces) }
+        let text = SummarizedBody(body).map { $0.summary + "\n" + $0.transcript } ?? body
+        return text.prefix(1600).split(whereSeparator: { $0.isNewline })
+            .map { line -> String in
+                var value = String(line).trimmingCharacters(in: .whitespaces)
+                if value.hasPrefix("#") {
+                    value = String(value.drop(while: { $0 == "#" })).trimmingCharacters(in: .whitespaces)
+                }
+                return value
+            }
             .filter { !$0.isEmpty }
     }
     var preview: String? {

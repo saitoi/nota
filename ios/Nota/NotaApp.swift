@@ -76,6 +76,15 @@ struct Home: View {
                 }
             }
         }
+        #if DEBUG
+        .task {
+            // Só em testes: abre uma nota fictícia pelo título, para conferências visuais automatizadas.
+            if let title = ProcessInfo.processInfo.environment["NOTA_TEST_OPEN"], path.isEmpty,
+               let note = book.notes.values.first(where: { $0.title == title }) {
+                path.append(.edit(note.id))
+            }
+        }
+        #endif
         .onChange(of: phase, initial: true) { _, new in
             if new == .active { book.foreground() }
             if new == .background { book.background() }
@@ -105,6 +114,16 @@ struct Home: View {
         } message: {
             Text(book.alert ?? "")
         }
+    }
+
+    /// "Hoje", "Ontem" ou a data por extenso (sem o ano quando é o ano corrente).
+    private func dayName(_ day: Date) -> String {
+        if localCalendar.isDateInToday(day) { return "Hoje" }
+        if localCalendar.isDateInYesterday(day) { return "Ontem" }
+        var style = Date.FormatStyle(locale: locale, calendar: localCalendar, timeZone: timeZone)
+            .weekday(.wide).day().month(.wide)
+        if !localCalendar.isDate(day, equalTo: Date(), toGranularity: .year) { style = style.year() }
+        return day.formatted(style)
     }
 
     private var options: some View {
@@ -147,8 +166,7 @@ struct Home: View {
                     }
                 } header: {
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(day.id, format: Date.FormatStyle(date: .long, time: .omitted,
-                            locale: locale, calendar: localCalendar, timeZone: timeZone))
+                        Text(dayName(day.id))
                             .font(.headline).foregroundStyle(.primary)
                         Text("Última alteração · \(day.latest.formatted(timeFormat))")
                             .font(.caption).foregroundStyle(.secondary)
