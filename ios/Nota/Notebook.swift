@@ -100,12 +100,19 @@ final class Notebook: ObservableObject {
                             ? SummarizedBody(summary: "- Decidir a pauta até sexta\n- Confirmar a sala com a **Ana**\n- [ ] Enviar o convite\n- [x] Reservar o horário",
                                              transcript: "Transcrição fictícia completa da reunião, com detalhes da pauta.").markdown
                             : "Conteúdo fictício para conferir a lista de notas."
+                        // Um trecho vazio basta para a nota mostrar o botão de ouvir.
+                        if title == "Reunião fictícia" { $0.voice = Voice(state: .ready) }
                         $0.changed()
                         if let day = calendar.date(byAdding: .day, value: -daysAgo, to: Date()),
                            let timestamp = calendar.date(bySettingHour: hour, minute: 25, second: 0, of: day) {
                             $0.modified = timestamp
                             $0.created = timestamp
                         }
+                    }
+                    if title == "Reunião fictícia" {
+                        let folder = database.audioDirectory(identifier)
+                        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                        try Data().write(to: folder.appendingPathComponent("parte-0001.caf"))
                     }
                 }
             }
@@ -436,6 +443,19 @@ final class Notebook: ObservableObject {
     func toggleTask(_ id: String, line: Int, inTranscript: Bool) {
         guard let note = notes[id], !note.deleted else { return }
         edit(id, archive: false) { $0.toggleTask(line: line, inTranscript: inTranscript) }
+    }
+
+    /// Apaga um item do checklist e oferece desfazer.
+    func deleteTask(_ id: String, line: Int, inTranscript: Bool) {
+        guard let before = notes[id], !before.deleted else { return }
+        edit(id) { $0.deleteTask(line: line, inTranscript: inTranscript) }
+        guard let after = notes[id]?.body, after != before.body else { return }
+        show("Item apagado.") { [weak self] in
+            guard let self else { return }
+            // Se a nota mudou nesse meio-tempo, não sobrescreve: a versão anterior está no histórico.
+            guard notes[id]?.body == after else { return show("A nota mudou. O item está em Versões anteriores.") }
+            edit(id) { $0.body = before.body }
+        }
     }
 
     /// Uma vez por aparelho: notas de tarefa já existentes ganham caixas de marcar nos itens.

@@ -688,7 +688,7 @@ struct ToastView: View {
                     Text(message.text).font(.subheadline)
                     if let undo = message.undo {
                         Button("Desfazer") {
-                            undo()
+                            withAnimation(.agile) { undo() }
                             book.dismissToast()
                         }
                         .font(.subheadline.weight(.semibold))

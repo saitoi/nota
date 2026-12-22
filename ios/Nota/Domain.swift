@@ -617,6 +617,19 @@ struct Note: Identifiable, Codable {
         guard !tasks.isEmpty else { return }
         if tasks.allSatisfy({ $0 }) { setCompleted(true) } else if isCompleted { setCompleted(false) }
     }
+
+    /// Apaga uma tarefa. Não conclui nem reabre a nota: só o item sai.
+    mutating func deleteTask(line: Int, inTranscript: Bool) {
+        if var parts = SummarizedBody(body) {
+            if inTranscript { parts.transcript = MarkdownBlock.deleteTask(in: parts.transcript, line: line) }
+            else { parts.summary = MarkdownBlock.deleteTask(in: parts.summary, line: line) }
+            body = parts.markdown
+        } else {
+            let (value, rest) = NoteMeta.split(body)
+            body = value.join(MarkdownBlock.deleteTask(in: rest, line: line))
+        }
+    }
+
     /// Data da nota na lista: a criação registrada no cabeçalho ou, sem ela, a criação local.
     var date: Date { meta.date ?? created }
     /// Linha que resume a nota na lista: a síntese gerada ou, sem ela, a primeira linha útil.
@@ -951,6 +964,28 @@ enum MarkdownBlock: Equatable {
     }
 
     /// Alterna "- [ ]" e "- [x]" na linha indicada, sem tocar no resto do texto.
+    static func deleteTask(in text: String, line: Int) -> String {
+        var lines = text.components(separatedBy: "\n")
+        guard lines.indices.contains(line), case .task = parse(lines[line]).first else { return text }
+        lines.remove(at: line)
+        return lines.joined(separator: "\n")
+    }
+
+    /// Cada bloco com uma identidade que não depende da posição nem de estar marcado: apagar um item não
+    /// confunde a tela sobre quem são os outros.
+    static func identified(_ blocks: [MarkdownBlock]) -> [(id: String, block: MarkdownBlock)] {
+        var seen = [String: Int]()
+        return blocks.map { block in
+            let key: String
+            switch block {
+            case .task(_, _, let text, _): key = "tarefa " + text
+            default: key = "\(block)"
+            }
+            seen[key, default: 0] += 1
+            return ("\(key) \(seen[key] ?? 0)", block)
+        }
+    }
+
     static func toggleTask(in text: String, line: Int) -> String {
         var lines = text.components(separatedBy: "\n")
         guard lines.indices.contains(line) else { return text }

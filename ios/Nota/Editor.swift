@@ -233,12 +233,13 @@ struct Editor: View {
                             Text("Transcrevendo no aparelho…").foregroundStyle(.secondary)
                         }
                     } else {
-                        MarkdownView(text: text(note).wrappedValue, base: book.ledger?.audioDirectory(id)) { line in
+                        let inTranscript = SummarizedBody(note.body) != nil && showTranscript
+                        MarkdownView(text: text(note).wrappedValue, base: book.ledger?.audioDirectory(id), onToggle: { line in
                             guard !note.deleted else { return }
-                            withAnimation(.agile) {
-                                book.toggleTask(id, line: line, inTranscript: SummarizedBody(note.body) != nil && showTranscript)
-                            }
-                        }
+                            withAnimation(.agile) { book.toggleTask(id, line: line, inTranscript: inTranscript) }
+                        }, onDelete: note.deleted ? nil : { line in
+                            withAnimation(Swipe.motion) { book.deleteTask(id, line: line, inTranscript: inTranscript) }
+                        })
                         .frame(maxWidth: .infinity, minHeight: 240, alignment: .topLeading)
                         .contentShape(Rectangle())
                         .onTapGesture {
@@ -475,6 +476,10 @@ struct MarkdownView: View {
     /// Pasta da nota, de onde vêm as imagens referenciadas por caminho relativo.
     var base: URL?
     var onToggle: ((Int) -> Void)?
+    /// Com ela, arrastar uma tarefa para a esquerda a apaga.
+    var onDelete: ((Int) -> Void)?
+    /// A tarefa com o botão de apagar à mostra.
+    @State private var swiped: String?
     @ScaledMetric(relativeTo: .body) private var dot: CGFloat = 5
     /// Coluna única para bolinhas e caixas de marcar, para o texto começar sempre no mesmo ponto.
     @ScaledMetric(relativeTo: .body) private var column: CGFloat = 22
@@ -485,8 +490,17 @@ struct MarkdownView: View {
             if blocks.isEmpty {
                 Text("Toque para escrever").foregroundStyle(.tertiary)
             }
-            ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in
-                row(block)
+            ForEach(MarkdownBlock.identified(blocks), id: \.id) { id, block in
+                if case .task(_, _, _, let line) = block, let onDelete {
+                    row(block)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(.rect)
+                        .modifier(SwipeActions(id: id, open: $swiped, trailing: SwipeAction(
+                            label: "Apagar", symbol: "trash", color: .red) { onDelete(line) }, shape: .item))
+                        .transition(.move(edge: .leading).combined(with: .opacity))
+                } else {
+                    row(block)
+                }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)

@@ -852,6 +852,37 @@ final class NotaTests: XCTestCase {
         XCTAssertFalse(Swipe.begins(CGPoint(x: 20, y: 400)))
     }
 
+    func testDeletingATaskRemovesOnlyThatLine() {
+        var note = Note()
+        note.body = NoteMeta(category: "Obra").join(SummarizedBody(
+            summary: "Intro\n- [ ] A\n- [x] B\n- [ ] A\n- C", transcript: "- [ ] A dita").markdown)
+        note.deleteTask(line: 1, inTranscript: false)
+        XCTAssertEqual(SummarizedBody(note.body)?.summary, "Intro\n- [x] B\n- [ ] A\n- C")
+        XCTAssertEqual(SummarizedBody(note.body)?.transcript, "- [ ] A dita")
+        XCTAssertEqual(note.meta.category, "Obra")
+        // Apagar o último pendente não conclui a nota; linhas que não são tarefa não saem.
+        note.deleteTask(line: 2, inTranscript: false)
+        XCTAssertFalse(note.isCompleted)
+        let body = note.body
+        note.deleteTask(line: 0, inTranscript: false)
+        note.deleteTask(line: 2, inTranscript: false)
+        note.deleteTask(line: 40, inTranscript: false)
+        XCTAssertEqual(note.body, body)
+        // Sem nenhum item, o resumo continua sendo um resumo vazio.
+        note.body = SummarizedBody(summary: "- [ ] Só", transcript: "fala").markdown
+        note.deleteTask(line: 0, inTranscript: false)
+        XCTAssertEqual(SummarizedBody(note.body), SummarizedBody(summary: "", transcript: "fala"))
+        var plain = Note()
+        plain.body = "- [ ] Um\n- [ ] Dois"
+        plain.deleteTask(line: 0, inTranscript: false)
+        XCTAssertEqual(plain.body, "- [ ] Dois")
+        // A identidade de cada item não muda ao marcar nem ao apagar outro.
+        let before = MarkdownBlock.identified(MarkdownBlock.parse("- [ ] A\n- [ ] B\n- [ ] B")).map(\.id)
+        let after = MarkdownBlock.identified(MarkdownBlock.parse("- [x] B\n- [ ] B")).map(\.id)
+        XCTAssertEqual(Set(before).count, 3)
+        XCTAssertEqual(after, Array(before.dropFirst()))
+    }
+
     func testTaskNotesUseCheckboxesAndCompleteWhenAllItemsAreDone() {
         XCTAssertEqual(MarkdownBlock.tasksFromBullets("- Pão\n  * Leite\n- [x] Ovos\nTexto\n- "),
                        "- [ ] Pão\n  - [ ] Leite\n- [x] Ovos\nTexto\n- ")
@@ -949,6 +980,23 @@ final class NotaTests: XCTestCase {
         XCTAssertNil(book.notes[second]?.category)
         XCTAssertEqual(book.notes[task]?.category, .tarefa)
         XCTAssertEqual(book.notes.values.filter { !$0.isTrashed }.count, 3)
+    }
+
+    @MainActor
+    func testDeletedTaskCanBeUndoneUnlessTheNoteChanged() throws {
+        let book = Notebook()
+        let id = try XCTUnwrap(book.newText())
+        book.edit(id) { $0.body = "- [ ] Arroz\n- [ ] Café" }
+        book.deleteTask(id, line: 0, inTranscript: false)
+        XCTAssertEqual(book.notes[id]?.body, "- [ ] Café")
+        try XCTUnwrap(book.toast?.undo)()
+        XCTAssertEqual(book.notes[id]?.body, "- [ ] Arroz\n- [ ] Café")
+        // Se a nota mudou depois de apagar, desfazer não passa por cima.
+        book.deleteTask(id, line: 1, inTranscript: false)
+        let undo = try XCTUnwrap(book.toast?.undo)
+        book.edit(id) { $0.body += "\n- [ ] Feijão" }
+        undo()
+        XCTAssertEqual(book.notes[id]?.body, "- [ ] Arroz\n- [ ] Feijão")
     }
 
     @MainActor
