@@ -79,6 +79,8 @@ struct Home: View {
     @State private var searching = false
     @FocusState private var typing: Bool
     @State private var configuring = false
+    /// A linha com um botão de arraste aberto.
+    @State private var swiped: String?
     /// O texto buscado, aplicado um instante depois da última tecla.
     @State private var query = ""
     /// Notas com as palavras buscadas (nil sem busca) e, no modo híbrido, as ligadas ao assunto.
@@ -212,7 +214,7 @@ struct Home: View {
             .navigationDestination(for: Screen.self) { screen in
                 switch screen {
                 case .edit(let id): Editor(id: id)
-                case .trash: TrashView()
+                case .trash: TrashView { path.append(.edit($0)) }
                 case .categories: CategoriesView()
                 }
             }
@@ -355,6 +357,7 @@ struct Home: View {
             }
             .listStyle(.plain)
             .scrollDismissesKeyboard(.interactively)
+            .onScrollPhaseChange { _, new in if new != .idle { swiped = nil } }
             .animation(.agile, value: days.flatMap { $0.notes.map(\.id) })
             .onChange(of: book.recordingID) { _, id in
                 // A nota que começou a ser gravada aparece no topo da lista.
@@ -401,13 +404,21 @@ struct Home: View {
             .id(note.id)
             .accessibilityAddTraits(chosen ? .isSelected : [])
         } else {
-            NavigationLink(value: Screen.edit(note.id)) { noteRow(note) }
-                .navigationLinkIndicatorVisibility(.hidden)
+            let done = book.digest(note).completed
+            SwipeRow(id: note.id, open: $swiped,
+                     leading: SwipeAction(label: done ? "Reabrir" : "Concluir",
+                                          symbol: done ? "arrow.uturn.backward" : "checkmark", color: .accentColor) {
+                         withAnimation(.agile) { book.setCompleted(!done, of: note.id) }
+                     },
+                     trailing: book.recordingID == note.id ? nil :
+                        SwipeAction(label: "Excluir", symbol: "trash", color: .red) {
+                            withAnimation(.agile) { book.trashOffering([note.id]) }
+                        }) {
+                path.append(.edit(note.id))
+            } content: {
+                noteRow(note)
+            }
                 .id(note.id)
-                .swipeActions(edge: .leading, allowsFullSwipe: true) {
-                    completeButton(note)
-                }
-                .swipeActions(edge: .trailing, allowsFullSwipe: true) { trashButton(note) }
                 .contextMenu {
                     completeButton(note)
                     Button("Selecionar", systemImage: "checkmark.circle") {
@@ -794,24 +805,23 @@ private struct NoteRow: View {
 
 private struct TrashView: View {
     @EnvironmentObject private var book: Notebook
+    let open: (String) -> Void
+    @State private var swiped: String?
 
     var body: some View {
         List(book.notes.values.filter { $0.isTrashed }.sorted { $0.modified > $1.modified }) { note in
-            NavigationLink(value: Screen.edit(note.id)) {
+            SwipeRow(id: note.id, open: $swiped,
+                     trailing: SwipeAction(label: "Restaurar", symbol: "arrow.uturn.backward", color: .accentColor) {
+                         withAnimation(.agile) { book.edit(note.id) { $0.deleted = false } }
+                     }) {
+                open(note.id)
+            } content: {
                 NoteRow(note: note, digest: book.digest(note),
                         time: book.digest(note).date.formatted(date: .abbreviated, time: .shortened),
                         recordingSince: nil, reviewing: false, summarizing: false)
             }
-            .navigationLinkIndicatorVisibility(.hidden)
-            .swipeActions(edge: .trailing) {
-                Button {
-                    withAnimation(.agile) { book.edit(note.id) { $0.deleted = false } }
-                } label: {
-                    Label("Restaurar", systemImage: "arrow.uturn.backward")
-                }
-                .tint(.accentColor)
-            }
         }
+        .listStyle(.plain)
         .navigationTitle("Excluídas")
         .navigationBarTitleDisplayMode(.inline)
         .overlay {

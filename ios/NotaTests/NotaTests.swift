@@ -656,6 +656,24 @@ final class NotaTests: XCTestCase {
         XCTAssertTrue(Preferences().uploadsMedia)
     }
 
+    func testSwipeOpensFiresAndLeavesScrollingAlone() {
+        let width: CGFloat = 400
+        XCTAssertFalse(Swipe.fires(-150, width: width))
+        XCTAssertTrue(Swipe.fires(-210, width: width))
+        XCTAssertTrue(Swipe.fires(210, width: width))
+        // Solto perto do botão, abre; pouco movimento ou impulso de volta, fecha.
+        XCTAssertEqual(Swipe.rest(-60, velocity: 0), -Swipe.opened)
+        XCTAssertEqual(Swipe.rest(60, velocity: 0), Swipe.opened)
+        XCTAssertEqual(Swipe.rest(-15, velocity: 0), 0)
+        XCTAssertEqual(Swipe.rest(-15, velocity: -600), -Swipe.opened)
+        XCTAssertEqual(Swipe.rest(-80, velocity: 800), 0)
+        XCTAssertEqual(Swipe.rest(0, velocity: 900), 0)
+        // Na diagonal, quem ganha é a rolagem.
+        XCTAssertTrue(Swipe.begins(CGPoint(x: -300, y: 40)))
+        XCTAssertFalse(Swipe.begins(CGPoint(x: 100, y: -100)))
+        XCTAssertFalse(Swipe.begins(CGPoint(x: 20, y: 400)))
+    }
+
     func testTaskNotesUseCheckboxesAndCompleteWhenAllItemsAreDone() {
         XCTAssertEqual(MarkdownBlock.tasksFromBullets("- Pão\n  * Leite\n- [x] Ovos\nTexto\n- "),
                        "- [ ] Pão\n  - [ ] Leite\n- [x] Ovos\nTexto\n- ")
