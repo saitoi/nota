@@ -45,7 +45,51 @@ struct GeneratedList {
     var itens: [GeneratedItem]
 }
 
+@Generable
+struct GeneratedCorrection {
+    @Guide(description: "Número da linha do resumo")
+    var linha: Int
+    @Guide(description: "A linha inteira já corrigida")
+    var texto: String
+}
+
+@Generable
+struct GeneratedCorrections {
+    @Guide(description: "Só as linhas que precisam de correção; vazio quando está tudo certo")
+    var correcoes: [GeneratedCorrection]
+}
+
 enum Summarizer {
+    /// Corrige a escrita do resumo e o que contradiz a fala. Uma chamada só, que devolve apenas as linhas
+    /// com problema. O texto volta igual quando não há o que corrigir.
+    static func revise(_ summary: String, transcript: String) async throws -> String {
+        let lines = SummaryLines(summary)
+        let corrections = try await corrections(for: lines, transcript: transcript)
+        return lines.corrected(corrections, transcript: transcript)
+    }
+
+    static func corrections(for lines: SummaryLines, transcript: String) async throws -> [(number: Int, text: String)] {
+        if let reason = Reviewer.unavailable { throw Notice(reason) }
+        let numbered = lines.editable.enumerated().map { "\($0.offset + 1). \($0.element.text)" }.joined(separator: "\n")
+        guard !numbered.isEmpty else { return [] }
+        guard numbered.count <= room else { throw Notice("Este resumo é longo demais para revisar de uma vez.") }
+        let speech = SummaryCheck.excerpt(of: transcript, about: summaryText(lines), limit: max(1000, room * 3 / 2 - numbered.count))
+        let session = LanguageModelSession(instructions: """
+            Você revisa o resumo de uma nota ditada, comparando cada linha com a transcrição da fala.
+            Corrija erros de português: ortografia, acentos, pontuação, concordância, tempo verbal e frases truncadas ou confusas.
+            Corrija também o que contradiz a transcrição, usando só o que foi dito nela.
+            Cada linha continua com o seu próprio assunto: nunca traga para ela o que já está em outra linha.
+            Não mude o estilo, não encurte e não troque palavras que já estão certas.
+            Se uma linha fala de algo que não está na transcrição, deixe-a como está. \(rules)
+            """)
+        let response = try await session.respond(to: "Transcrição:\n\(speech)\n\nResumo:\n\(numbered)",
+                                                 generating: GeneratedCorrections.self,
+                                                 options: GenerationOptions(sampling: .greedy))
+        return response.content.correcoes.map { ($0.linha, $0.texto) }
+    }
+
+    private static func summaryText(_ lines: SummaryLines) -> String { lines.editable.map(\.text).joined(separator: " ") }
+
     static func suggest(_ note: Note) async throws -> NoteSummary {
         if let reason = Reviewer.unavailable { throw Notice(reason) }
         let source = note.summarySource

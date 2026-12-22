@@ -419,6 +419,10 @@ struct Editor: View {
         Menu {
             Button("Gerar título e resumo", systemImage: "text.alignleft") { book.summarize(id) }
                 .disabled(note.deleted || note.summarySource.isEmpty || book.summarizing.contains(id))
+            if !note.deleted, SummarizedBody(note.body) != nil {
+                Button("Revisar resumo", systemImage: "text.magnifyingglass") { book.reviseSummary(id) }
+                    .disabled(book.reviewing.contains(id))
+            }
             if !note.deleted {
                 Button("Categoria", systemImage: "tag") { book.categorizing = CategoryChoice(ids: [id]) }
                 Button(note.isCompleted ? "Reabrir nota" : "Concluir nota",

@@ -237,6 +237,34 @@ struct SummarizedBody: Equatable {
 }
 
 enum SummaryCheck {
+    private static func stems(_ list: Set<String>) -> Set<String> {
+        Set(list.filter { $0.count >= 4 }.map { String($0.prefix(4)) })
+    }
+
+    /// A correção trouxe para este item o assunto de outra linha do resumo.
+    static func borrows(_ old: String, with new: String, from other: String) -> Bool {
+        let subject = stems(Set(words(other)))
+        let shared = stems(Set(words(new))).subtracting(stems(Set(words(old)))).intersection(subject)
+        return shared.count >= 2 && shared.count * 2 >= subject.count
+    }
+
+    /// Da fala longa, as frases que mais têm a ver com o resumo, na ordem em que foram ditas.
+    static func excerpt(of transcript: String, about summary: String, limit: Int) -> String {
+        guard transcript.count > limit else { return transcript }
+        func stems(_ text: String) -> Set<String> { Set(words(text).filter { $0.count >= 4 }.map { String($0.prefix(5)) }) }
+        let topic = stems(summary)
+        let sentences: [String] = transcript.split { ".!?\n".contains($0) }.map { $0.trimmingCharacters(in: .whitespaces) }
+        let scores: [Int] = sentences.map { stems($0).intersection(topic).count }
+        let ranked: [Int] = sentences.indices.sorted { scores[$0] == scores[$1] ? $0 < $1 : scores[$0] > scores[$1] }
+        var chosen = Set<Int>()
+        var size = 0
+        for index in ranked where size + sentences[index].count + 2 <= limit {
+            chosen.insert(index)
+            size += sentences[index].count + 2
+        }
+        return chosen.sorted().map { sentences[$0] + "." }.joined(separator: " ")
+    }
+
     /// Números sem separadores, para que "1.500" e "1500" coincidam.
     static func numbers(_ text: String) -> Set<String> {
         guard let expression = try? NSRegularExpression(pattern: #"\d+(?:[.,]\d+)*"#) else { return [] }
@@ -255,7 +283,6 @@ enum SummaryCheck {
     static func keeps(_ old: String, in new: String) -> Bool {
         guard numbers(old).isSubset(of: numbers(new)) else { return false }
         let before = words(old), after = words(new)
-        let denials: Set<String> = ["nao", "nunca", "sem", "nem", "nenhum", "nenhuma", "jamais"]
         if before.contains(where: denials.contains), !after.contains(where: denials.contains) { return false }
         // Compara o começo das palavras: "comprar" e "compra" contam como a mesma.
         let wanted = Set(before.filter { $0.count >= 4 }.map { String($0.prefix(5)) })
@@ -264,9 +291,105 @@ enum SummaryCheck {
         return Double(found.count) >= Double(wanted.count) * 0.6
     }
 
+    private static let denials: Set<String> = ["nao", "nunca", "sem", "nem", "nenhum", "nenhuma", "jamais"]
+    /// Palavras que mudam um fato quando trocadas: datas e quantidades.
+    private static let facts = Set("""
+        hoje ontem amanha
+        segunda terca quarta quinta sexta sabado domingo janeiro fevereiro marco abril maio junho julho
+        agosto setembro outubro novembro dezembro dois duas tres quatro cinco seis sete oito nove dez
+        vinte trinta quarenta cinquenta cem mil milhao milhoes
+        """.split(whereSeparator: \.isWhitespace).map(String.init))
+
+    /// Uma correção pode mudar a escrita, ou um fato que a fala contradiz. Não pode trazer o que ninguém
+    /// disse nem tirar o que a fala confirma.
+    static func corrects(_ old: String, with new: String, transcript: String) -> Bool {
+        let oldNumbers = numbers(old), newNumbers = numbers(new), said = numbers(transcript)
+        let before = Set(words(old)), after = Set(words(new)), speech = Set(words(transcript))
+        let added = after.subtracting(before), removed = before.subtracting(after)
+        // Um fato só sai se outro, dito na fala, entrar no lugar, ou se a fala não o confirmar.
+        let denials = Self.denials.union(["ninguem", "talvez"])
+        guard newNumbers.isSubset(of: oldNumbers.union(said)), added.intersection(facts).isSubset(of: speech),
+              added.intersection(denials).isSubset(of: speech), removed.intersection(denials).isDisjoint(with: speech)
+        else { return false }
+        let swapped = !newNumbers.subtracting(oldNumbers).isEmpty || !added.intersection(facts).isEmpty
+        guard swapped || (oldNumbers.subtracting(newNumbers).isDisjoint(with: said) &&
+                          removed.intersection(facts).isDisjoint(with: speech)) else { return false }
+        let kept = stems(before), written = stems(after)
+        // A maior parte do item continua lá, e quase tudo que é novo veio da fala.
+        guard Double(kept.intersection(written).count) >= Double(kept.count) * 0.5 else { return false }
+        let foreign = written.subtracting(kept).subtracting(stems(speech))
+        return foreign.count <= max(1, written.count / 6)
+    }
+
     /// Números presentes no resumo e ausentes da nota indicam valor, data ou prazo inventado.
     static func inventsNumbers(source: String, summary: String) -> Bool {
         !numbers(summary).isSubset(of: numbers(source))
+    }
+}
+
+/// O resumo linha a linha, para corrigir a escrita sem mexer em marcadores, imagens, títulos e itens concluídos.
+struct SummaryLines {
+    private(set) var lines = [String]()
+    /// As linhas que podem ser corrigidas: onde estão, o marcador e o texto.
+    private(set) var editable = [(line: Int, marker: String, text: String)]()
+
+    init(_ summary: String) {
+        for raw in MarkdownBlock.separated(summary).components(separatedBy: "\n") {
+            // Formatação: sem espaços sobrando no fim nem linhas vazias repetidas.
+            let line = raw.replacing(/\s+$/, with: "")
+            if line.isEmpty, lines.last?.isEmpty ?? true { continue }
+            lines.append(line)
+            guard !line.hasPrefix("|"), !line.hasPrefix("```"), line.contains(where: \.isLetter) else { continue }
+            let text: String
+            switch MarkdownBlock.parse(line).first {
+            case .bullet(_, let value), .numbered(_, _, let value), .paragraph(let value), .task(_, false, let value, _): text = value
+            default: continue
+            }
+            editable.append((lines.count - 1, String(line.dropLast(text.count)), text))
+        }
+        while lines.last?.isEmpty == true { lines.removeLast() }
+    }
+
+    var markdown: String { lines.joined(separator: "\n") }
+
+    /// Tira o que o modelo costuma pôr a mais: o número da linha e o "tenho que" da fala.
+    private static func clean(_ value: String, number: Int, original: String) -> String {
+        var text = MarkdownBlock.plainItem(value)
+        if text.hasPrefix("\(number). "), !original.hasPrefix("\(number). ") { text = String(text.dropFirst("\(number). ".count)) }
+        let spoken = #/^(?:eu )?(?:tenho que|temos que|preciso|precisamos)\s+/#.ignoresCase()
+        if text.prefixMatch(of: spoken) != nil, original.prefixMatch(of: spoken) == nil {
+            text = String(text.trimmingPrefix(spoken))
+            text = text.prefix(1).uppercased() + text.dropFirst()
+        }
+        return text
+    }
+
+    /// O texto e, em seguida, ele sem o último trecho ligado por "e" ou vírgula: serve para largar o assunto
+    /// de outra linha que o modelo emendou no fim.
+    private static func shorter(_ text: String) -> [String] {
+        var found = [text]
+        var rest = text[...]
+        while let cut = [" e ", ", ", "; ", ". "].compactMap({ rest.range(of: $0, options: .backwards)?.lowerBound }).max() {
+            rest = rest[..<cut]
+            found.append(String(rest))
+        }
+        return found
+    }
+
+    /// Aplica as correções seguras, pelo número da linha (a partir de 1); as outras são ignoradas.
+    func corrected(_ corrections: [(number: Int, text: String)], transcript: String) -> String {
+        var copy = lines
+        for correction in corrections where editable.indices.contains(correction.number - 1) {
+            let target = editable[correction.number - 1]
+            let text = Self.clean(correction.text, number: correction.number, original: target.text)
+            let own = Self.shorter(text).first { part in
+                !editable.contains { $0.line != target.line && SummaryCheck.borrows(target.text, with: part, from: $0.text) }
+            }
+            guard let own, !own.isEmpty, own != target.text,
+                  SummaryCheck.corrects(target.text, with: own, transcript: transcript) else { continue }
+            copy[target.line] = target.marker + own
+        }
+        return copy.joined(separator: "\n")
     }
 }
 

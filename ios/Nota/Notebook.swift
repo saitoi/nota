@@ -705,11 +705,7 @@ final class Notebook: ObservableObject {
                     if !items.isEmpty,
                        let new = try? await Summarizer.reorganize(old, adding: transcription.text, items: items), new != old,
                        notes[id].flatMap({ SummarizedBody($0.body) })?.summary == old {
-                        edit(id) { $0.replace(summary: old, with: new) }
-                        let applied = notes[id].flatMap { SummarizedBody($0.body) }?.summary ?? new
-                        show("Resumo reorganizado.") { [weak self] in
-                            self?.edit(id) { $0.replace(summary: applied, with: old) }
-                        }
+                        replaceSummary(of: id, old, with: new, message: "Resumo reorganizado.")
                     } else if !items.isEmpty {
                         edit(id, archive: false) { $0.append(summary: items) }
                     }
@@ -782,6 +778,42 @@ final class Notebook: ObservableObject {
                 }
             } catch {
                 reviewIssues[id] = (error as? Notice)?.message ?? "A revisão local não terminou. O texto está preservado."
+            }
+        }
+    }
+
+    /// Troca o resumo e oferece desfazer; a versão anterior também fica no histórico.
+    private func replaceSummary(of id: String, _ old: String, with new: String, message: String) {
+        edit(id) { $0.replace(summary: old, with: new) }
+        let applied = notes[id].flatMap { SummarizedBody($0.body) }?.summary ?? new
+        show(message) { [weak self] in
+            self?.edit(id) { $0.replace(summary: applied, with: old) }
+        }
+    }
+
+    /// Corrige a escrita do resumo e confere se ele bate com a transcrição.
+    func reviseSummary(_ id: String) {
+        guard let note = notes[id], !note.deleted, let parts = SummarizedBody(note.body),
+              !reviewing.contains(id) else { return }
+        reviewing.insert(id)
+        reviewIssues[id] = nil
+        let grant = BackgroundGrant("Revisar resumo")
+        Task {
+            defer {
+                reviewing.remove(id)
+                grant.end()
+            }
+            do {
+                let new = try await Summarizer.revise(parts.summary, transcript: parts.transcript)
+                if new == parts.summary {
+                    show("Resumo conferido: nada a corrigir.")
+                } else if notes[id].flatMap({ SummarizedBody($0.body) })?.summary == parts.summary {
+                    replaceSummary(of: id, parts.summary, with: new, message: "Resumo revisado.")
+                } else {
+                    show("O resumo mudou durante a revisão. Revise de novo.")
+                }
+            } catch {
+                reviewIssues[id] = (error as? Notice)?.message ?? "A revisão do resumo não terminou. Nada foi alterado."
             }
         }
     }

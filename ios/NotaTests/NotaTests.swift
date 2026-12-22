@@ -723,6 +723,64 @@ final class NotaTests: XCTestCase {
         XCTAssertEqual(planned.items.map(\.task), [false, true, true, false])
     }
 
+    func testRevisingSummaryTouchesOnlySafeLines() {
+        let old = "# Obra  \n\n\n- [ ] Comprar os tinta branca\n- [x] pedir orsamento\n- Pintor vem na sexta\n\n![](imagens/a.jpg)\n1. A obra custa 300 reais. "
+        let lines = SummaryLines(old)
+        // Só a formatação: espaços e linhas vazias a mais somem.
+        XCTAssertEqual(lines.markdown, "# Obra\n\n- [ ] Comprar os tinta branca\n- [x] pedir orsamento\n- Pintor vem na sexta\n\n![](imagens/a.jpg)\n1. A obra custa 300 reais.")
+        XCTAssertEqual(lines.editable.map(\.text), ["Comprar os tinta branca", "Pintor vem na sexta", "A obra custa 300 reais."])
+        let speech = "Preciso comprar a tinta branca. O pintor vem na quinta. A obra custa 500 reais."
+        XCTAssertEqual(lines.corrected([(1, "Comprar a tinta branca."), (2, "O pintor vem na quinta."), (3, "A obra custa 500 reais."), (9, "x")], transcript: speech),
+                       "# Obra\n\n- [ ] Comprar a tinta branca.\n- [x] pedir orsamento\n- O pintor vem na quinta.\n\n![](imagens/a.jpg)\n1. A obra custa 500 reais.")
+        // Nada entra sem ter sido dito, e o que a fala confirma não sai.
+        XCTAssertFalse(SummaryCheck.corrects("Pintor vem na quinta", with: "O pintor vem no sábado", transcript: speech))
+        XCTAssertFalse(SummaryCheck.corrects("A obra custa 500 reais", with: "A obra custa caro", transcript: speech))
+        XCTAssertFalse(SummaryCheck.corrects("Não pintar o teto", with: "Pintar o teto", transcript: "Não é para pintar o teto."))
+        XCTAssertFalse(SummaryCheck.corrects("Comprar tinta", with: "Comprar tinta acrílica importada premium", transcript: speech))
+        // Respostas reais do modelo: o número da linha repetido, o fato trocado e o assunto da linha vizinha.
+        let trip = SummaryLines("- A viagem será em março.\n- [ ] Reservar hotel para 3 pessoas.\n- [ ] Levar o carro na revisão.")
+        XCTAssertEqual(trip.corrected([(1, "1. A viagem será em abril."), (2, "2. Reservar hotel para 4 pessoas."), (3, "Tenho que levar o carro na revisão.")],
+                                      transcript: "A viagem vai ser em abril, porque em março a Júlia tem prova. Reservar hotel pra 4 pessoas. Tenho que levar o carro na revisão."),
+                       "- A viagem será em abril.\n- [ ] Reservar hotel para 4 pessoas.\n- [ ] Levar o carro na revisão.")
+        let paint = SummaryLines("- comprar os tinta branca\n- Pedir orçamento ao pintor")
+        XCTAssertEqual(paint.corrected([(1, "Comprar a tinta branca e pedir orçamento ao pintor.")], transcript: "Comprar a tinta branca e pedir orçamento ao pintor."),
+                       "- Comprar a tinta branca\n- Pedir orçamento ao pintor")
+        XCTAssertTrue(SummaryCheck.corrects("Pintar o teto", with: "Não pintar o teto", transcript: "Não é para pintar o teto."))
+    }
+
+    func testLongTranscriptKeepsTheSentencesAboutTheSummary() {
+        let filler = String(repeating: "Conversa sobre outro tema qualquer. ", count: 60)
+        let text = filler + "O pintor vem na quinta. " + filler
+        let excerpt = SummaryCheck.excerpt(of: text, about: "Pintor na quinta", limit: 200)
+        XCTAssertLessThanOrEqual(excerpt.count, 200)
+        XCTAssertTrue(excerpt.contains("O pintor vem na quinta."))
+        XCTAssertEqual(SummaryCheck.excerpt(of: "Curta.", about: "x", limit: 200), "Curta.")
+    }
+
+    /// Só no aparelho, com textos inventados: TEST_RUNNER_NOTA_REVISAO=1.
+    func testReviseSummariesOnDevice() async throws {
+        guard ProcessInfo.processInfo.environment["NOTA_REVISAO"] == "1" else { throw XCTSkip("Comparação manual.") }
+        if let reason = Reviewer.unavailable { throw XCTSkip(reason) }
+        let cases: [(String, String, String)] = [
+            ("escrita", "- [ ] comprar os tinta branca pra sala - [ ] Pedir orsamento ao pintor.\n- Os móveis precisa sair da sala antes",
+             "Preciso comprar a tinta branca pra sala e pedir orçamento ao pintor. Os móveis precisam sair da sala antes de ele chegar."),
+            ("contradiz", "- A viagem será em março.\n- [ ] Reservar hotel para 3 pessoas.\n- [ ] Comprar as passagens de avião.",
+             "A viagem vai ser em abril, porque em março a Júlia tem prova. Tenho que reservar hotel pra 4 pessoas. E comprar as passagens de avião."),
+            ("certo", "- [ ] Trocar o ícone da tela inicial para azul.\n- [ ] Investigar a demora de dez segundos ao abrir o app sem internet.\n- Não apagar nada automaticamente.",
+             "O ícone da tela inicial eu queria azul. Quando eu abro o app sem internet ele demora uns dez segundos, precisa investigar. E não quero que apague nada automaticamente."),
+            ("parágrafo", "A reunião foram remarcada para terça as 15h por que a Ana estava doente. Ficou decidido que o relatório será entregue pelo Bruno.",
+             "A reunião foi remarcada para terça às 15h porque a Ana estava doente. Ficou decidido que o relatório vai ser entregue pela Carla, não pelo Bruno."),
+            ("fora da fala", "- [ ] Levar o carro na revisão.\n- [ ] Ligar para o dentista.",
+             "Tenho que levar o carro na revisão."),
+        ]
+        for (name, old, speech) in cases {
+            let start = Date()
+            let lines = SummaryLines(old)
+            let found = try await Summarizer.corrections(for: lines, transcript: speech)
+            print("REV \(name) \(String(format: "%.1f", -start.timeIntervalSinceNow)) s\n\(lines.corrected(found, transcript: speech))\n-- proposta: \(found)\nREV fim")
+        }
+    }
+
     func testReplacingSummaryRequiresTheOneTheModelRead() {
         var note = Note()
         note.body = NoteMeta(category: "Obra").join(SummarizedBody(summary: "- [x] A", transcript: "fala").markdown)
