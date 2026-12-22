@@ -26,9 +26,25 @@ private struct BottomBar<Bar: View>: ViewModifier {
     }
 }
 
+/// Ícone redondo de vidro da barra inferior; todos têm o mesmo tamanho.
+struct BarIcon: View {
+    static let size: CGFloat = 52
+    let name: String
+    var tint: Color?
+
+    var body: some View {
+        Image(systemName: name)
+            .font(.title3.weight(.medium))
+            .foregroundStyle(tint == nil ? Color.primary : Color.white)
+            .contentTransition(.symbolEffect(.replace))
+            .frame(width: Self.size, height: Self.size)
+            .contentShape(.circle)
+            .glassEffect(.regular.tint(tint).interactive(), in: .circle)
+    }
+}
+
 enum Screen: Hashable {
     case edit(String)
-    case settings
     case trash
     case categories
 }
@@ -43,6 +59,10 @@ struct Home: View {
     @EnvironmentObject private var player: Playback
     @State private var path = [Screen]()
     @State private var search = ""
+    /// O campo de busca ocupa a barra inferior.
+    @State private var searching = false
+    @FocusState private var typing: Bool
+    @State private var configuring = false
     /// O texto buscado, aplicado um instante depois da última tecla.
     @State private var query = ""
     /// Notas com as palavras buscadas (nil sem busca) e, no modo híbrido, as ligadas ao assunto.
@@ -110,8 +130,7 @@ struct Home: View {
                         Button("Tentar novamente") { book.open() }
                     }
                 } else {
-                    list(shown).searchable(text: $search, placement: .navigationBarDrawer(displayMode: .automatic),
-                                           prompt: "Buscar notas")
+                    list(shown)
                 }
             }
             .navigationBarTitleDisplayMode(.inline)
@@ -167,6 +186,8 @@ struct Home: View {
                             withAnimation(.snappy) { talking = false }
                         }
                         .transition(.move(edge: .bottom).combined(with: .opacity))
+                    } else if searching && !capturing {
+                        searchBar.transition(.opacity)
                     } else {
                         controls(notes).transition(.opacity)
                     }
@@ -175,7 +196,6 @@ struct Home: View {
             .navigationDestination(for: Screen.self) { screen in
                 switch screen {
                 case .edit(let id): Editor(id: id)
-                case .settings: SettingsView()
                 case .trash: TrashView()
                 case .categories: CategoriesView()
                 }
@@ -190,7 +210,8 @@ struct Home: View {
         .sheet(item: $shared) { file in
             ShareSheet(url: file.url).presentationDetents([.medium, .large])
         }
-        .overlay(alignment: .bottom) { toast }
+        .sheet(isPresented: $configuring) { SettingsView() }
+        .overlay(alignment: .bottom) { ToastView().padding(.bottom, 96) }
         .modifier(NewCategoryPrompt())
         .onChange(of: shown.used) { _, all in
             if let current = filter, !all.contains(current) { filter = nil }
@@ -217,7 +238,6 @@ struct Home: View {
             guard !Task.isCancelled else { return }
             withAnimation(.snappy) { related = extra.map(\.id) }
         }
-        .animation(.snappy, value: book.toast)
         #if DEBUG
         .task {
             // Só em testes: abre uma nota fictícia pelo título, para conferências visuais automatizadas.
@@ -251,11 +271,8 @@ struct Home: View {
         } message: {
             Text("A transcrição acontece no aparelho. Você pode continuar escrevendo pelo teclado.")
         }
-        .alert("Não foi possível concluir", isPresented: Binding(get: { book.alert != nil }, set: { if !$0 { book.alert = nil } })) {
-            Button("OK", role: .cancel) { book.alert = nil }
-        } message: {
-            Text(book.alert ?? "")
-        }
+        // Com os Ajustes abertos, é a aba deles que mostra o aviso.
+        .modifier(BookAlert(active: !configuring))
     }
 
     /// "Hoje", "Ontem" ou a data por extenso (sem o ano quando é o ano corrente).
@@ -420,27 +437,24 @@ struct Home: View {
             Button {
                 withAnimation(.snappy) { selection = nil }
             } label: {
-                Image(systemName: "xmark")
-                    .font(.title3.weight(.semibold))
-                    .frame(width: 50, height: 50)
+                BarIcon(name: "xmark")
             }
-            .buttonStyle(.glass)
-            .buttonBorderShape(.circle)
-            .foregroundStyle(.primary)
+            .buttonStyle(.plain)
             .accessibilityLabel("Cancelar seleção")
             Spacer(minLength: 0)
             Menu {
                 Menu("Categoria", systemImage: "tag") { CategoryPicker(ids: chosen) }
                 Button("Exportar em ZIP", systemImage: "square.and.arrow.up") { export(chosen) }
             } label: {
-                Group {
-                    if exporting { ProgressView() } else { Image(systemName: "ellipsis").font(.title3.weight(.semibold)) }
+                if exporting {
+                    ProgressView()
+                        .frame(width: BarIcon.size, height: BarIcon.size)
+                        .glassEffect(.regular, in: .circle)
+                } else {
+                    BarIcon(name: "ellipsis")
                 }
-                .frame(width: 50, height: 50)
             }
-            .buttonStyle(.glass)
-            .buttonBorderShape(.circle)
-            .foregroundStyle(.primary)
+            .buttonStyle(.plain)
             .disabled(chosen.isEmpty || exporting)
             .accessibilityLabel("Mais ações com as selecionadas")
             Button(role: .destructive) {
@@ -449,11 +463,9 @@ struct Home: View {
                     selection = nil
                 }
             } label: {
-                Image(systemName: "trash").font(.title2).foregroundStyle(.white).frame(width: 58, height: 58)
+                BarIcon(name: "trash", tint: .red)
             }
-            .buttonStyle(.glassProminent)
-            .buttonBorderShape(.circle)
-            .tint(.red)
+            .buttonStyle(.plain)
             .disabled(chosen.isEmpty)
             .accessibilityLabel("Excluir as selecionadas")
         }
@@ -473,70 +485,118 @@ struct Home: View {
 
     // MARK: Barra inferior
 
-    private func options(_ notes: [Note]) -> some View {
-        Menu {
-            Button("Selecionar notas", systemImage: "checkmark.circle") {
-                withAnimation(.snappy) { selection = [] }
-            }.disabled(notes.isEmpty)
-            if book.settings.enabled {
-                Button("Sincronizar agora", systemImage: "arrow.triangle.2.circlepath") {
-                    book.sync(manual: true)
-                }.disabled(book.syncing)
+    /// Busca e opções, lado a lado na mesma cápsula.
+    private func tools(_ notes: [Note]) -> some View {
+        HStack(spacing: 0) {
+            Button {
+                withAnimation(.snappy) { searching = true }
+            } label: {
+                toolIcon("magnifyingglass")
             }
-            Button("Categorias", systemImage: "tag") { path.append(.categories) }
-            if book.notes.values.contains(where: { $0.isTrashed }) {
-                Button("Excluídas", systemImage: "trash") { path.append(.trash) }
+            .accessibilityLabel("Buscar notas")
+            Menu {
+                Button("Nova nota de texto", systemImage: "square.and.pencil") {
+                    if let id = book.newText() {
+                        endSearch()
+                        path.append(.edit(id))
+                    }
+                }
+                Button("Selecionar notas", systemImage: "checkmark.circle") {
+                    withAnimation(.snappy) { selection = [] }
+                }.disabled(notes.isEmpty)
+                if book.settings.enabled {
+                    Button("Sincronizar agora", systemImage: "arrow.triangle.2.circlepath") {
+                        book.sync(manual: true)
+                    }.disabled(book.syncing)
+                }
+                Button("Categorias", systemImage: "tag") { path.append(.categories) }
+                if book.notes.values.contains(where: { $0.isTrashed }) {
+                    Button("Excluídas", systemImage: "trash") { path.append(.trash) }
+                }
+            } label: {
+                toolIcon("ellipsis")
             }
-            Button("Ajustes", systemImage: "gear") { path.append(.settings) }
-        } label: {
-            Image(systemName: "ellipsis")
-                .font(.title3.weight(.semibold))
-                .frame(width: 50, height: 50)
+            .menuOrder(.fixed)
+            .accessibilityLabel("Opções")
         }
-        .buttonStyle(.glass)
-        .buttonBorderShape(.circle)
-        .foregroundStyle(.primary)
-        .accessibilityLabel("Opções")
-        .disabled(book.requestingMic || book.ledger == nil)
+        .buttonStyle(.plain)
+        .glassEffect(.regular.interactive(), in: .capsule)
+        .disabled(book.requestingMic)
     }
 
-    private var compose: some View {
-        Button {
-            if let id = book.newText() {
-                search = ""
-                path.append(.edit(id))
-            }
-        } label: {
-            Image(systemName: "square.and.pencil")
-                .font(.title3.weight(.semibold))
-                .frame(width: 50, height: 50)
-        }
-        .buttonStyle(.glass)
-        .buttonBorderShape(.circle)
-        .foregroundStyle(.primary)
-        .accessibilityLabel("Nova nota de texto")
+    private func toolIcon(_ name: String) -> some View {
+        Image(systemName: name)
+            .font(.title3.weight(.medium))
+            .foregroundStyle(Color.primary)
+            .frame(width: BarIcon.size, height: BarIcon.size)
+            .contentShape(.rect)
     }
 
-    private var discard: some View {
-        Button(role: .destructive) {
-            withAnimation(.snappy) { book.stop(cancel: true) }
-        } label: {
-            Image(systemName: "trash")
-                .font(.title3.weight(.semibold))
-                .frame(width: 50, height: 50)
+    private var searchBar: some View {
+        HStack(spacing: 12) {
+            HStack(spacing: 10) {
+                Image(systemName: "magnifyingglass").font(.title3).accessibilityHidden(true)
+                TextField("Buscar notas", text: $search)
+                    .focused($typing)
+                    .submitLabel(.search)
+                    .autocorrectionDisabled()
+                if !search.isEmpty {
+                    Button {
+                        search = ""
+                        typing = true
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .foregroundStyle(.secondary)
+                            .frame(width: 32, height: BarIcon.size)
+                            .contentShape(.rect)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Limpar busca")
+                }
+            }
+            .padding(.leading, 16)
+            .padding(.trailing, 10)
+            .frame(height: BarIcon.size)
+            .contentShape(.capsule)
+            .onTapGesture { typing = true }
+            .glassEffect(.regular.interactive(), in: .capsule)
+            Button {
+                withAnimation(.snappy) { endSearch() }
+            } label: {
+                BarIcon(name: "xmark")
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Fechar busca")
         }
-        .buttonStyle(.glass)
-        .buttonBorderShape(.circle)
-        .foregroundStyle(.red)
-        .accessibilityLabel("Descartar gravação")
-        .accessibilityHint("Move a gravação para Excluídas.")
+        .padding(.horizontal, 20)
+        .padding(.vertical, 12)
+        // Voltando de uma nota aberta pela busca, o teclado não reaparece.
+        .onAppear { if search.isEmpty { typing = true } }
+    }
+
+    private func endSearch() {
+        search = ""
+        typing = false
+        searching = false
     }
 
     private func controls(_ notes: [Note]) -> some View {
         HStack(spacing: 12) {
             Group {
-                if capturing { discard } else { options(notes) }
+                if capturing {
+                    Button(role: .destructive) {
+                        withAnimation(.snappy) { book.stop(cancel: true) }
+                    } label: {
+                        BarIcon(name: "trash")
+                    }
+                    .accessibilityLabel("Descartar gravação")
+                    .accessibilityHint("Move a gravação para Excluídas.")
+                } else {
+                    Button { configuring = true } label: { BarIcon(name: "gear") }
+                        .accessibilityLabel("Ajustes")
+                }
             }
+            .buttonStyle(.plain)
             .transition(.scale(scale: 0.6).combined(with: .opacity))
             Spacer(minLength: 0)
             if capturing {
@@ -550,45 +610,36 @@ struct Home: View {
                         book.checkRecording()
                     }
             } else {
+                tools(notes)
+                    .transition(.scale(scale: 0.6).combined(with: .opacity))
                 Button {
                     assistant.book = book
                     assistant.present = { ids in
                         withAnimation(.snappy) {
-                            search = ""
+                            endSearch()
                             filter = nil
                             found = Set(ids)
                         }
                     }
                     withAnimation(.snappy) { talking = true }
                 } label: {
-                    Image(systemName: "sparkles")
-                        .font(.title3.weight(.semibold))
-                        .frame(width: 50, height: 50)
+                    BarIcon(name: "sparkles")
                 }
-                .buttonStyle(.glass)
-                .buttonBorderShape(.circle)
-                .foregroundStyle(.primary)
+                .buttonStyle(.plain)
                 .accessibilityLabel("Assistente")
                 .transition(.scale(scale: 0.6).combined(with: .opacity))
-                compose
-                    .transition(.scale(scale: 0.6).combined(with: .opacity))
             }
             Button {
                 if capturing {
                     withAnimation(.snappy) { book.stop() }
                 } else {
-                    search = ""
+                    endSearch()
                     Task { await book.begin() }
                 }
             } label: {
-                Image(systemName: capturing ? "stop.fill" : "mic.fill")
-                    .font(.title)
-                    .contentTransition(.symbolEffect(.replace))
-                    .frame(width: 58, height: 58)
+                BarIcon(name: capturing ? "stop.fill" : "mic.fill", tint: capturing ? .red : .accentColor)
             }
-            .buttonStyle(.glassProminent)
-            .buttonBorderShape(.circle)
-            .tint(capturing ? Color.red : Color.accentColor)
+            .buttonStyle(.plain)
             .disabled(book.requestingMic)
             .sensoryFeedback(.impact(weight: .medium), trigger: capturing)
             .accessibilityLabel(capturing ? "Parar" : "Gravar nota de voz")
@@ -597,27 +648,49 @@ struct Home: View {
         .padding(.vertical, 12)
         .animation(.snappy, value: capturing)
     }
+}
 
-    @ViewBuilder
-    private var toast: some View {
-        if let message = book.toast {
-            HStack(spacing: 14) {
-                Text(message.text).font(.subheadline)
-                if let undo = message.undo {
-                    Button("Desfazer") {
-                        undo()
-                        book.dismissToast()
+/// Mensagem breve, com desfazer quando dá. Aparece na lista e na aba de Ajustes.
+struct ToastView: View {
+    @EnvironmentObject private var book: Notebook
+
+    var body: some View {
+        Group {
+            if let message = book.toast {
+                HStack(spacing: 14) {
+                    Text(message.text).font(.subheadline)
+                    if let undo = message.undo {
+                        Button("Desfazer") {
+                            undo()
+                            book.dismissToast()
+                        }
+                        .font(.subheadline.weight(.semibold))
+                        .tint(.accentColor)
                     }
-                    .font(.subheadline.weight(.semibold))
-                    .tint(.accentColor)
                 }
-            }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 10)
-            .glassEffect(.regular.interactive(), in: .capsule)
-                .padding(.bottom, 96)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+                .glassEffect(.regular.interactive(), in: .capsule)
                 .transition(.move(edge: .bottom).combined(with: .opacity))
                 .accessibilityAddTraits(.updatesFrequently)
+            }
+        }
+        .animation(.snappy, value: book.toast)
+    }
+}
+
+/// O aviso de erro do caderno, na tela que estiver à frente.
+struct BookAlert: ViewModifier {
+    @EnvironmentObject private var book: Notebook
+    var active = true
+
+    func body(content: Content) -> some View {
+        content.alert("Não foi possível concluir",
+                      isPresented: Binding(get: { active && book.alert != nil },
+                                           set: { if !$0 && active { book.alert = nil } })) {
+            Button("OK", role: .cancel) { book.alert = nil }
+        } message: {
+            Text(book.alert ?? "")
         }
     }
 }

@@ -6,8 +6,8 @@ Para verificar no Mac, execute `bash macos/validar.sh --abrir` na raiz do projet
 
 ## Uso
 
-- A lista vazia deixa a tela livre. **Opções**, no alto à esquerda, reúne nova nota de texto, sincronização manual e ajustes. As linhas mostram as alterações recentes primeiro. Para listas com mais de quatro notas, puxe para buscar.
-- Em **Ajustes**, use **Preparar português do Brasil** com conexão. O app consulta o suporte e os recursos instalados em pt-BR. Escolhe o SpeechTranscriber ou o DictationTranscriber local quando disponível. A revisão automática é opcional e depende separadamente do Apple Intelligence.
+- A barra de baixo traz **Ajustes** à esquerda e, à direita, busca, **Opções** (•••), assistente e microfone. **Opções** reúne nova nota de texto, seleção, sincronização manual, categorias e excluídas. A lupa troca a barra pelo campo de busca.
+- Em **Ajustes › Transcrição**, use **Baixar português do Brasil** com conexão, se o botão aparecer. O app consulta o suporte e os recursos instalados em pt-BR. Escolhe o SpeechTranscriber ou o DictationTranscriber local quando disponível. A revisão automática é opcional e depende separadamente do Apple Intelligence.
 - Toque no microfone no canto inferior direito. Conceda a permissão de uso e fale. O cronômetro acompanha a gravação. O botão no mesmo local para e inicia a transcrição. Cancelar com confirmação move a gravação para **Excluídas**.
 - Toque na nota para escrever, inclusive durante a transcrição. Cada alteração é gravada no SQLite. A indicação **Salvo no aparelho** passa para **Sincronizado** após o aceite da versão atual. Use **Confirmar texto** uma vez em cada nota de voz para liberar o texto atual e as edições seguintes. A confirmação independe da configuração do servidor.
 - O menu do editor permite revisar, exportar Markdown, abrir versões anteriores e excluir. A comparação mostra o texto atual e a sugestão integral, além da entrada quando a versão mudou. O filtro local recusa várias omissões, mudanças de números, nomes e identificadores. É uma heurística. Confira o sentido antes de aceitar. **Ver original** permite recuperar a transcrição como outra versão.
@@ -15,7 +15,7 @@ Para verificar no Mac, execute `bash macos/validar.sh --abrir` na raiz do projet
 
 ## Sincronização
 
-No servidor, gere uma credencial individual para o iPhone. Em **Ajustes**, preencha a origem HTTPS sem caminho e o token, ative a sincronização e salve. Confira o endereço antes de autorizar. Para testes no simulador, use a origem HTTP de loopback do Mac. No telefone físico, localhost se refere ao próprio iPhone.
+No servidor, gere uma credencial individual para o iPhone. Em **Ajustes › Servidor pessoal**, preencha a origem HTTPS sem caminho e o token e toque em **Conectar**. Confira o endereço antes de autorizar. Para testes no simulador, use a origem HTTP de loopback do Mac. No telefone físico, localhost se refere ao próprio iPhone.
 
 A origem fica vinculada ao banco local. O token fica nas Chaves deste dispositivo. Desativar a sincronização ou remover o token mantém a fila. A conexão usa HTTPS sem seguir redirecionamentos autenticados. O administrador do VPS pode ler o texto confirmado e o histórico. A transcrição bruta não acompanha a nota em campo separado. Se você confirmar o texto sem alterações, essas palavras serão o corpo da nota.
 
