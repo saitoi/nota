@@ -292,25 +292,6 @@ struct Editor: View {
                         }
                         .buttonStyle(BarButtonStyle())
                         .accessibilityLabel("Descartar acréscimo")
-                    } else if canAppend(note) {
-                        Button {
-                            Task { await book.begin(appendingTo: id) }
-                        } label: {
-                            BarIcon(name: "mic.badge.plus")
-                        }
-                        .buttonStyle(BarButtonStyle())
-                        .disabled(book.requestingMic)
-                        .accessibilityLabel("Acrescentar por voz")
-                        .accessibilityHint("Grava mais um trecho e soma ao fim desta nota.")
-                    }
-                    if appendingHere {
-                        Button {
-                            withAnimation(.agile) { book.stop() }
-                        } label: {
-                            BarIcon(name: "stop.fill", tint: .red)
-                        }
-                        .buttonStyle(BarButtonStyle())
-                        .accessibilityLabel("Parar e acrescentar")
                     } else if let directory = audio(note) {
                         let current = player.noteID == id
                         Button {
@@ -321,6 +302,25 @@ struct Editor: View {
                         }
                         .buttonStyle(BarButtonStyle())
                         .accessibilityLabel(current && player.playing ? "Pausar áudio" : "Ouvir gravação")
+                    }
+                    if appendingHere {
+                        Button {
+                            withAnimation(.agile) { book.stop() }
+                        } label: {
+                            BarIcon(name: "stop.fill", tint: .red)
+                        }
+                        .buttonStyle(BarButtonStyle())
+                        .accessibilityLabel("Parar e acrescentar")
+                    } else if canAppend(note) {
+                        Button {
+                            Task { await book.begin(appendingTo: id) }
+                        } label: {
+                            BarIcon(name: "mic.badge.plus")
+                        }
+                        .buttonStyle(BarButtonStyle())
+                        .disabled(book.requestingMic)
+                        .accessibilityLabel("Acrescentar por voz")
+                        .accessibilityHint("Grava mais um trecho e soma ao fim desta nota.")
                     }
                 }
                 .padding(.horizontal, 20)
