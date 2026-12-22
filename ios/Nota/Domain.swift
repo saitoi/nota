@@ -246,9 +246,118 @@ enum SummaryCheck {
         })
     }
 
+    private static func words(_ text: String) -> [String] {
+        text.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: Locale(identifier: "pt-BR"))
+            .split { !$0.isLetter && !$0.isNumber }.map(String.init)
+    }
+
+    /// O texto novo ainda diz o que o antigo dizia: números, negações e a maior parte das palavras.
+    static func keeps(_ old: String, in new: String) -> Bool {
+        guard numbers(old).isSubset(of: numbers(new)) else { return false }
+        let before = words(old), after = words(new)
+        let denials: Set<String> = ["nao", "nunca", "sem", "nem", "nenhum", "nenhuma", "jamais"]
+        if before.contains(where: denials.contains), !after.contains(where: denials.contains) { return false }
+        // Compara o começo das palavras: "comprar" e "compra" contam como a mesma.
+        let wanted = Set(before.filter { $0.count >= 4 }.map { String($0.prefix(5)) })
+        guard !wanted.isEmpty else { return Set(before).isSubset(of: Set(after)) }
+        let found = wanted.intersection(after.map { String($0.prefix(5)) })
+        return Double(found.count) >= Double(wanted.count) * 0.6
+    }
+
     /// Números presentes no resumo e ausentes da nota indicam valor, data ou prazo inventado.
     static func inventsNumbers(source: String, summary: String) -> Bool {
         !numbers(summary).isSubset(of: numbers(source))
+    }
+}
+
+/// Um item da lista do resumo.
+struct SummaryItem: Equatable {
+    var text: String
+    var task = false
+    var done = false
+    var markdown: String { task ? "- [\(done ? "x" : " ")] " + text : "- " + text }
+}
+
+/// O que o modelo propõe para um item: de quais itens atuais ele veio (nenhum = assunto novo).
+struct ItemProposal {
+    let origins: [Int]
+    let text: String
+    let task: Bool
+}
+
+/// O resumo como lista reorganizável. O que não é lista (parágrafos, imagens, títulos) fica onde está.
+struct SummaryList {
+    var head: [String] = []
+    var items: [SummaryItem] = []
+    var tail: [String] = []
+
+    /// Os itens ainda abertos, na ordem em que o modelo os recebe (numerados a partir de 1).
+    /// Os marcados não passam pelo modelo: continuam exatamente como estão.
+    var open: [SummaryItem] { items.filter { !$0.done } }
+
+    init(_ summary: String) {
+        var ended = false
+        for line in MarkdownBlock.separated(summary).components(separatedBy: "\n") {
+            let item = Self.item(line)
+            if let item, !ended {
+                items.append(item)
+            } else if items.isEmpty {
+                head.append(line)
+            } else if ended || !line.trimmingCharacters(in: .whitespaces).isEmpty {
+                ended = true
+                tail.append(line)
+            }
+        }
+    }
+
+    private static func item(_ line: String) -> SummaryItem? {
+        switch MarkdownBlock.parse(line).first {
+        case .task(_, let done, let text, _): return SummaryItem(text: text, task: true, done: done)
+        case .bullet(_, let text): return SummaryItem(text: text)
+        default: return nil
+        }
+    }
+
+    var markdown: String {
+        var lines = head
+        while lines.last?.trimmingCharacters(in: .whitespaces).isEmpty == true { lines.removeLast() }
+        if !lines.isEmpty { lines.append("") }
+        lines += items.map(\.markdown)
+        if !tail.isEmpty { lines += [""] + tail }
+        return lines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// Aplica a proposta do modelo, ou devolve `nil` quando ela inventa números ou perde conteúdo.
+    /// `items` são os itens novos, um por linha: o que o modelo deixar de fora volta no fim da lista.
+    func reorganized(_ proposals: [ItemProposal], adding addition: String, items added: String = "") -> SummaryList? {
+        let open = open
+        let known = open.map(\.text).joined(separator: "\n") + "\n" + addition + "\n" + added
+        var result = [SummaryItem]()
+        var kept = [Int: String]()
+        for proposal in proposals {
+            let text = MarkdownBlock.plainItem(proposal.text)
+            guard !text.isEmpty, !result.contains(where: { $0.text == text }) else { continue }
+            let origins = proposal.origins.filter { open.indices.contains($0 - 1) }
+            for origin in origins { kept[origin, default: ""] += " " + text }
+            result.append(SummaryItem(text: text, task: proposal.task || origins.contains { open[$0 - 1].task }))
+        }
+        guard !result.isEmpty else { return nil }
+        guard !SummaryCheck.inventsNumbers(source: known, summary: result.map(\.text).joined(separator: " ")) else { return nil }
+        for (index, item) in open.enumerated() {
+            if let text = kept[index + 1] {
+                guard SummaryCheck.keeps(item.text, in: text) else { return nil }
+            } else if !result.contains(where: { SummaryCheck.keeps(item.text, in: $0.text) }) {
+                // O modelo esqueceu o item: ele volta como estava.
+                result.insert(item, at: min(index, result.count))
+            }
+        }
+        for line in added.components(separatedBy: "\n") {
+            guard let item = Self.item(line) else { continue }
+            if !SummaryCheck.keeps(item.text, in: result.map(\.text).joined(separator: " ")) { result.append(item) }
+        }
+        var copy = self
+        copy.items = result + items.filter(\.done)
+        return copy
     }
 }
 
@@ -440,12 +549,31 @@ struct Note: Identifiable, Codable {
     mutating func append(summary items: String) {
         let text = items.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, var parts = SummarizedBody(body) else { return }
-        let lines = text.split(whereSeparator: { $0.isNewline }).map { line -> String in
+        let lines = MarkdownBlock.separated(text).split(whereSeparator: { $0.isNewline }).map { line -> String in
             let value = line.trimmingCharacters(in: .whitespaces)
             return value.hasPrefix("- ") || value.hasPrefix("* ") ? value : "- " + value
         }
         parts.summary = parts.summary.trimmingCharacters(in: .whitespacesAndNewlines) + "\n" + lines.joined(separator: "\n")
         body = parts.markdown
+        reopenIfPending()
+    }
+
+    /// Troca o resumo por uma versão reorganizada, só se ele ainda for o que o modelo leu.
+    @discardableResult
+    mutating func replace(summary old: String, with new: String) -> Bool {
+        guard var parts = SummarizedBody(body), parts.summary == old, !deleted else { return false }
+        parts.summary = new
+        body = parts.markdown
+        if category == .tarefa { convertToTasks() }
+        reopenIfPending()
+        return true
+    }
+
+    /// Uma nota concluída que ganhou algo a fazer volta a ficar aberta.
+    private mutating func reopenIfPending() {
+        guard isCompleted, let summary = SummarizedBody(body)?.summary else { return }
+        let pending = MarkdownBlock.parse(summary).contains { if case .task(_, false, _, _) = $0 { return true } else { return false } }
+        if pending { setCompleted(false) }
     }
 
     /// Troca a categoria e a linha-resumo sem tocar no texto.
@@ -476,7 +604,7 @@ struct Note: Identifiable, Codable {
         meta.category = meta.category ?? proposal.meta.category
         meta.line = proposal.meta.line ?? meta.line
         meta.created = meta.created ?? created.formatted(.iso8601)
-        body = SummarizedBody(summary: proposal.text, transcript: proposal.source, meta: meta).markdown
+        body = SummarizedBody(summary: MarkdownBlock.separated(proposal.text), transcript: proposal.source, meta: meta).markdown
         if meta.kind == .tarefa { convertToTasks() }
         summary = nil
         changed()
@@ -657,6 +785,30 @@ enum MarkdownBlock: Equatable {
             }
             return indent + "- [ ] " + rest
         }.joined(separator: "\n")
+    }
+
+    /// O modelo às vezes devolve vários itens numa linha só ("- A. - B. - [ ] C"). Cada um ganha a sua.
+    static func separated(_ text: String) -> String {
+        text.components(separatedBy: "\n").map { line -> String in
+            switch parse(line).first {
+            case .task, .bullet: break
+            default: return line
+            }
+            let start = line.index(line.startIndex, offsetBy: min(6, line.count))
+            let split = line[start...].replacing(/\s+(?=[-*•] \[[ xX]\] )/, with: "\n")
+                .replacing(/(?<end>[.!?;:…])\s+(?=[-*•] \p{Lu})/) { "\($0.output.end)\n" }
+            return String(line[..<start] + split)
+        }.joined(separator: "\n")
+    }
+
+    /// O texto de um item, sem marcador nem quebras de linha.
+    static func plainItem(_ text: String) -> String {
+        var value = text.split(whereSeparator: \.isNewline).joined(separator: " ").trimmingCharacters(in: .whitespaces)
+        for marker in ["- [ ] ", "- [x] ", "- [X] ", "- ", "* ", "• "] where value.hasPrefix(marker) {
+            value = String(value.dropFirst(marker.count)).trimmingCharacters(in: .whitespaces)
+            break
+        }
+        return value
     }
 
     static func hasTasks(_ text: String) -> Bool {

@@ -656,6 +656,120 @@ final class NotaTests: XCTestCase {
         XCTAssertTrue(Preferences().uploadsMedia)
     }
 
+    func testGluedItemsBecomeSeparateLines() {
+        XCTAssertEqual(MarkdownBlock.separated("- [ ] Comprar tinta. - Pedir orçamento. - [ ] Escolher a cor"),
+                       "- [ ] Comprar tinta.\n- Pedir orçamento.\n- [ ] Escolher a cor")
+        // Travessões e hifens dentro da frase não separam nada; parágrafos também não mudam.
+        let same = "- Reunião 10h - 11h com a Ana\n- Voo São Paulo - Recife. Levar mala\nTexto. - Assim fica"
+        XCTAssertEqual(MarkdownBlock.separated(same), same)
+        var note = Note()
+        note.body = SummarizedBody(summary: "- A", transcript: "a").markdown
+        note.append(summary: "- [ ] Um. - Dois. - Três")
+        XCTAssertEqual(SummarizedBody(note.body)?.summary, "- A\n- [ ] Um.\n- Dois.\n- Três")
+    }
+
+    func testReorganizingKeepsDoneItemsImagesAndMeaning() throws {
+        let old = "- [ ] Comprar tinta branca para a sala\n- [x] Pedir orçamento ao pintor\n- [ ] Escolher a cor do quarto\n\nFotos:\n\n![](imagens/a.jpg)"
+        let list = SummaryList(old)
+        XCTAssertEqual(list.markdown, old)
+        XCTAssertEqual(list.open.map(\.text), ["Comprar tinta branca para a sala", "Escolher a cor do quarto"])
+        let speech = "A tinta tem que ser lavável, são 2 latas. O pintor vem na quinta."
+        let merged = ItemProposal(origins: [1], text: "Comprar 2 latas de tinta branca lavável para a sala", task: false)
+        let new = ItemProposal(origins: [], text: "- O pintor vem na quinta", task: false)
+        // O item 2 foi esquecido pelo modelo e volta; o concluído e a imagem ficam intactos.
+        let result = try XCTUnwrap(list.reorganized([merged, new], adding: speech)?.markdown)
+        XCTAssertEqual(result, "- [ ] Comprar 2 latas de tinta branca lavável para a sala\n- [ ] Escolher a cor do quarto\n- O pintor vem na quinta\n- [x] Pedir orçamento ao pintor\n\nFotos:\n\n![](imagens/a.jpg)")
+        // Um item novo que o modelo deixou de fora também volta; o que já está na lista não se repete.
+        let forgotten = try XCTUnwrap(list.reorganized([merged], adding: speech, items: "- A tinta tem que ser lavável\n- [ ] Receber o pintor na quinta"))
+        XCTAssertEqual(forgotten.open.map(\.text), ["Comprar 2 latas de tinta branca lavável para a sala",
+                                                    "Escolher a cor do quarto", "Receber o pintor na quinta"])
+        // Número inventado, conteúdo perdido, negação perdida ou nada: a proposta é recusada.
+        XCTAssertNil(list.reorganized([ItemProposal(origins: [1], text: "Comprar 5 latas de tinta branca para a sala", task: true)], adding: speech))
+        XCTAssertNil(list.reorganized([ItemProposal(origins: [1], text: "Falar com o pintor", task: true)], adding: speech))
+        XCTAssertNil(list.reorganized([], adding: speech))
+        XCTAssertNil(SummaryList("- Não pintar o teto agora").reorganized(
+            [ItemProposal(origins: [1], text: "Pintar o teto agora", task: true)], adding: "E o teto?"))
+        // Texto corrido não vira lista.
+        XCTAssertTrue(SummaryList("Um parágrafo só.").open.isEmpty)
+    }
+
+    /// Respostas reais do modelo no iPhone (textos inventados): nada se perde e nada volta em dobro.
+    func testReorganizingAcceptsRealModelAnswers() throws {
+        let paint = SummaryList("- [ ] Comprar tinta branca para a sala.\n- [x] Pedir orçamento ao pintor.\n- [ ] Escolher a cor do quarto.")
+        let paintItems = """
+            - [ ] A tinta tem que ser lavável, porque as crianças encostam a mão na parede.
+            - [ ] São duas latas.
+            - [ ] O pintor só pode vir na quinta de manhã, então preciso tirar os móveis da sala na quarta à noite.
+            - Estou em dúvida se vale a pena pintar o teto, porque ele falou que talvez tenha infiltração, então antes tem que chamar alguém pra olhar o telhado.
+            """
+        let painted = try XCTUnwrap(paint.reorganized([
+            ItemProposal(origins: [1], text: "Comprar tinta branca para a sala que seja lavável, porque as crianças encostam a mão na parede.", task: true),
+            ItemProposal(origins: [2], text: "Escolher a cor do quarto.", task: false),
+            ItemProposal(origins: [], text: "Comprar duas latas de tinta branca para a sala.", task: true),
+            ItemProposal(origins: [], text: "Tirar os móveis da sala na quarta à noite, porque o pintor só pode vir na quinta de manhã.", task: true),
+            ItemProposal(origins: [], text: "Chamar alguém pra olhar o telhado antes de decidir se vale a pena pintar o teto, porque há suspeita de infiltração.", task: false),
+        ], adding: paintItems, items: paintItems))
+        XCTAssertEqual(painted.items.count, 6)
+        XCTAssertEqual(painted.items.last, SummaryItem(text: "Pedir orçamento ao pintor.", task: true, done: true))
+
+        let trip = SummaryList("- A viagem será em março.\n- [ ] Comprar as passagens.\n- [ ] Reservar o hotel perto da praia.")
+        let tripItems = "- A viagem agora vai ser em abril, porque em março a Júlia tem prova.\n- O hotel precisa aceitar cachorro.\n- A gente ainda não decidiu se vai de carro ou de avião."
+        let planned = try XCTUnwrap(trip.reorganized([
+            ItemProposal(origins: [1], text: "A viagem será em abril, porque em março a Júlia tem prova.", task: false),
+            ItemProposal(origins: [2], text: "Comprar as passagens.", task: true),
+            ItemProposal(origins: [3], text: "Reservar o hotel perto da praia que precisa aceitar cachorro.", task: false),
+            ItemProposal(origins: [], text: "A gente ainda não decidiu se vai de carro ou de avião.", task: false),
+        ], adding: tripItems, items: tripItems))
+        XCTAssertEqual(planned.items.map(\.task), [false, true, true, false])
+    }
+
+    func testReplacingSummaryRequiresTheOneTheModelRead() {
+        var note = Note()
+        note.body = NoteMeta(category: "Obra").join(SummarizedBody(summary: "- [x] A", transcript: "fala").markdown)
+        note.setCompleted(true)
+        XCTAssertFalse(note.replace(summary: "- outro", with: "- B"))
+        XCTAssertTrue(note.replace(summary: "- [x] A", with: "- [ ] B\n- [x] A"))
+        XCTAssertEqual(SummarizedBody(note.body)?.transcript, "fala")
+        XCTAssertEqual(note.meta.category, "Obra")
+        // Ganhou algo a fazer: a nota concluída reabre.
+        XCTAssertFalse(note.isCompleted)
+    }
+
+    func testLongSpeechIsSplitAtSentences() {
+        let text = String(repeating: "Uma frase curta. ", count: 40)
+        let pieces = Summarizer.pieces(text, limit: 100)
+        XCTAssertTrue(pieces.allSatisfy { $0.count <= 100 && $0.hasSuffix(".") })
+        XCTAssertEqual(pieces.joined(separator: " "), text.trimmingCharacters(in: .whitespaces))
+    }
+
+    /// Só no aparelho, com textos inventados: TEST_RUNNER_NOTA_ACRESCIMO=1.
+    func testCompareAdditionsOnDevice() async throws {
+        guard ProcessInfo.processInfo.environment["NOTA_ACRESCIMO"] == "1" else { throw XCTSkip("Comparação manual.") }
+        if let reason = Reviewer.unavailable { throw XCTSkip(reason) }
+        print("ACR contexto \(SystemLanguageModel.default.contextSize)")
+        let cases: [(String, String)] = [
+            ("- [ ] Comprar tinta branca para a sala.\n- [x] Pedir orçamento ao pintor.\n- [ ] Escolher a cor do quarto.",
+             "Ah, e sobre a tinta, tem que ser a lavável, porque as crianças encostam a mão na parede. São duas latas. O pintor só pode vir na quinta de manhã, então preciso tirar os móveis da sala na quarta à noite. E também estou em dúvida se vale a pena pintar o teto, porque ele falou que talvez tenha infiltração, então antes tem que chamar alguém pra olhar o telhado."),
+            ("- [ ] Trocar o ícone da tela inicial.\n- [ ] Deixar a busca mais rápida.",
+             "Outra coisa, a busca não encontra palavras com acento, isso é importante, porque eu escrevo sem acento quando estou com pressa. O ícone eu queria azul, não verde. E quando eu abro o app sem internet ele demora uns dez segundos, não sei se é por causa da sincronização, mas precisa investigar. Também não quero que apague nada automaticamente."),
+            ("- A viagem será em março.\n- [ ] Comprar as passagens.\n- [ ] Reservar o hotel perto da praia.",
+             "Mudou, a viagem agora vai ser em abril, porque em março a Júlia tem prova. O hotel precisa aceitar cachorro. A gente ainda não decidiu se vai de carro ou de avião."),
+            ("- Ideia de história: um farol que se apaga.\n- O faroleiro mora sozinho.",
+             "O faroleiro tem uma filha que não fala com ele há anos. Ela volta na noite em que a luz se apaga. Talvez o mar seja o narrador, mas ainda não tenho certeza."),
+        ]
+        for (index, (old, speech)) in cases.enumerated() {
+            var start = Date()
+            let items = try await Summarizer.addition(speech, current: old)
+            print("ACR \(index + 1) SÓ ACRÉSCIMO \(String(format: "%.1f", -start.timeIntervalSinceNow)) s\n\(items)\nACR fim")
+            start = Date()
+            let list = SummaryList(old)
+            let proposals = try await Summarizer.proposals(for: list.open, adding: items) ?? []
+            let new = list.reorganized(proposals, adding: speech, items: items)?.markdown
+            print("ACR \(index + 1) REORGANIZADO \(String(format: "%.1f", -start.timeIntervalSinceNow)) s\n\(new ?? "(recusado)")\nACR fim")
+            print("ACR \(index + 1) PROPOSTA\n\(proposals.map { "\($0.origins) \($0.task) \($0.text)" }.joined(separator: "\n"))\nACR fim")
+        }
+    }
+
     func testSwipeOpensFiresAndLeavesScrollingAlone() {
         let width: CGFloat = 400
         XCTAssertFalse(Swipe.fires(-150, width: width))

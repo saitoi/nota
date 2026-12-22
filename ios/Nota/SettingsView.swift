@@ -246,7 +246,9 @@ private struct ReviewSettings: View {
             Section {
                 LabeledContent("Modelo", value: "Apple, no iPhone")
                 LabeledContent("Situação", value: Reviewer.unavailable == nil ? "Disponível" : "Indisponível")
-                LabeledContent("Texto por vez", value: "\(SystemLanguageModel.default.contextSize.formatted()) tokens")
+                if SystemLanguageModel.default.contextSize > 0 {
+                    LabeledContent("Texto por vez", value: "\(SystemLanguageModel.default.contextSize.formatted()) tokens")
+                }
             } header: {
                 Text("Inteligência")
             } footer: {

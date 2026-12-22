@@ -30,9 +30,19 @@ struct GeneratedMeta {
 }
 
 @Generable
-struct GeneratedItems {
-    @Guide(description: "Itens novos do trecho, um por linha, cada um começando com '- '. Use '- [ ] ' quando o item for uma tarefa a fazer. Não repita itens que já estão no resumo atual.")
-    var items: String
+struct GeneratedItem {
+    @Guide(description: "Números dos itens atuais que este item mantém ou completa; vazio quando o assunto é novo")
+    var origens: [Int]
+    @Guide(description: "O item numa frase completa e específica, com os detalhes, motivos, prazos e nomes que a pessoa deu")
+    var texto: String
+    @Guide(description: "true quando é algo a fazer")
+    var tarefa: Bool
+}
+
+@Generable
+struct GeneratedList {
+    @Guide(description: "Um item para cada assunto")
+    var itens: [GeneratedItem]
 }
 
 enum Summarizer {
@@ -97,20 +107,72 @@ enum Summarizer {
         return NoteMeta(category: name(response.content.category), line: shorten(response.content.line))
     }
 
-    /// Itens do trecho acrescentado, para somar ao resumo existente sem reescrevê-lo.
+    /// Quantos caracteres cabem num pedido, deixando metade do contexto para a resposta.
+    private static var room: Int { min(8000, SystemLanguageModel.default.contextSize * 9 / 10) }
+
+    /// O resumo inteiro reorganizado com o trecho novo: detalhes entram no item do mesmo assunto e
+    /// assuntos novos ganham item próprio. `nil` quando não cabe ou quando algo se perderia.
+    /// `items` são os itens já separados por `addition`: separar antes evita misturar assuntos.
+    static func reorganize(_ summary: String, adding addition: String, items: String) async throws -> String? {
+        let list = SummaryList(summary)
+        guard let proposals = try await proposals(for: list.open, adding: items) else { return nil }
+        return list.reorganized(proposals, adding: addition, items: items)?.markdown
+    }
+
+    static func proposals(for open: [SummaryItem], adding addition: String) async throws -> [ItemProposal]? {
+        if let reason = Reviewer.unavailable { throw Notice(reason) }
+        let numbered = open.enumerated().map { "\($0.offset + 1). \($0.element.text)" }.joined(separator: "\n")
+        guard !open.isEmpty, numbered.count + addition.count <= room else { return nil }
+        let session = LanguageModelSession(instructions: """
+            Você atualiza a lista de itens de uma nota com as informações novas que a pessoa ditou.
+            Percorra as informações novas uma a uma, sem deixar nenhuma de fora.
+            Quando ela é um detalhe ou uma correção de um item atual, reescreva esse item com o que ele já dizia mais o detalhe novo.
+            Quando é outra ação, outra pessoa ou outro assunto, crie um item só para ela. Nunca junte assuntos diferentes.
+            Mantenha todos os outros itens atuais. \(rules)
+            """)
+        let prompt = "Itens atuais:\n\(numbered)\n\nInformações novas:\n\(addition)"
+        let response = try await session.respond(to: prompt, generating: GeneratedList.self,
+                                                 options: GenerationOptions(sampling: .greedy))
+        return response.content.itens.map { ItemProposal(origins: $0.origens, text: $0.texto, task: $0.tarefa) }
+    }
+
+    /// Só os itens que o trecho acrescenta, um por linha, para somar ao fim do resumo.
     static func addition(_ text: String, current: String) async throws -> String {
         if let reason = Reviewer.unavailable { throw Notice(reason) }
-        let session = LanguageModelSession(instructions: """
-            Você recebe o resumo atual de uma nota e um trecho novo que a pessoa acabou de ditar.
-            Liste só o que o trecho novo acrescenta. \(rules)
-            """)
-        let prompt = "Resumo atual:\n\(current.prefix(3000))\n\nTrecho novo:\n\(text.prefix(5000))"
-        let response = try await session.respond(to: prompt, generating: GeneratedItems.self)
-        let items = response.content.items.trimmingCharacters(in: .whitespacesAndNewlines)
+        var lines = [String]()
+        for piece in pieces(text, limit: room / 2) {
+            let session = LanguageModelSession(instructions: """
+                Você recebe a lista atual de uma nota e um trecho novo que a pessoa acabou de ditar.
+                Liste tudo o que o trecho novo acrescenta, sem repetir a lista atual. Um item para cada assunto.
+                \(rules)
+                """)
+            let prompt = "Lista atual:\n\(current.prefix(room / 3))\n\nTrecho novo:\n\(piece)"
+            let response = try await session.respond(to: prompt, generating: GeneratedList.self,
+                                                     options: GenerationOptions(sampling: .greedy))
+            lines += response.content.itens.compactMap { item in
+                let text = MarkdownBlock.plainItem(item.texto)
+                return text.isEmpty ? nil : SummaryItem(text: text, task: item.tarefa).markdown
+            }
+        }
+        let items = lines.joined(separator: "\n")
         guard !SummaryCheck.inventsNumbers(source: text + " " + current, summary: items) else {
             throw Notice("Os itens novos trouxeram números que não estão na fala.")
         }
         return items
+    }
+
+    /// Divide uma fala longa em trechos, sem cortar frases quando dá.
+    static func pieces(_ text: String, limit: Int) -> [String] {
+        var found = [String]()
+        var rest = text[...]
+        while rest.count > limit {
+            let window = rest.prefix(limit)
+            let end = window.lastIndex { ".!?\n".contains($0) } ?? window.lastIndex(of: " ") ?? window.index(before: window.endIndex)
+            found.append(String(rest[...end]))
+            rest = rest[rest.index(after: end)...]
+        }
+        found.append(String(rest))
+        return found.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
     }
 }
 

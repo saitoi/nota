@@ -678,7 +678,8 @@ final class Notebook: ObservableObject {
         }
     }
 
-    /// Transcreve só o acréscimo, soma o texto ao fim da transcrição e os itens novos ao fim do resumo.
+    /// Transcreve só o acréscimo, soma o texto ao fim da transcrição e reorganiza o resumo com ele.
+    /// Se a reorganização perderia algo, os itens novos entram ao fim do resumo.
     func transcribeAddition(_ id: String) {
         guard let ledger, notes[id] != nil, !adding.contains(id) else { return }
         let folder = ledger.additionDirectory(id)
@@ -699,8 +700,17 @@ final class Notebook: ObservableObject {
                 }
                 show("Acrescentado à nota.")
                 if let summarized {
-                    if let items = try? await Summarizer.addition(transcription.text, current: summarized.summary),
-                       !items.isEmpty {
+                    let old = summarized.summary
+                    let items = (try? await Summarizer.addition(transcription.text, current: old)) ?? ""
+                    if !items.isEmpty,
+                       let new = try? await Summarizer.reorganize(old, adding: transcription.text, items: items), new != old,
+                       notes[id].flatMap({ SummarizedBody($0.body) })?.summary == old {
+                        edit(id) { $0.replace(summary: old, with: new) }
+                        let applied = notes[id].flatMap { SummarizedBody($0.body) }?.summary ?? new
+                        show("Resumo reorganizado.") { [weak self] in
+                            self?.edit(id) { $0.replace(summary: applied, with: old) }
+                        }
+                    } else if !items.isEmpty {
                         edit(id, archive: false) { $0.append(summary: items) }
                     }
                 } else {
