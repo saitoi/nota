@@ -419,7 +419,7 @@ struct Editor: View {
             Button("Gerar título e resumo", systemImage: "text.alignleft") { book.summarize(id) }
                 .disabled(note.deleted || note.summarySource.isEmpty || book.summarizing.contains(id))
             if !note.deleted {
-                Menu("Categoria", systemImage: note.category?.symbol ?? "tag") { CategoryPicker(ids: [id]) }
+                Button("Categoria", systemImage: "tag") { book.categorizing = CategoryChoice(ids: [id]) }
                 Button(note.isCompleted ? "Reabrir nota" : "Concluir nota",
                        systemImage: note.isCompleted ? "circle" : "checkmark.circle") {
                     withAnimation(.agile) { book.setCompleted(!note.isCompleted, of: id) }

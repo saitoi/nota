@@ -171,9 +171,9 @@ struct Home: View {
                     ToolbarItem(placement: .principal) {
                         Menu {
                             Picker("Categoria", selection: $filter.animation(.agile)) {
-                                Label("Todas", systemImage: "tray.full").tag(NoteCategory?.none)
+                                Text("Todas").tag(NoteCategory?.none)
                                 ForEach(shown.used) { category in
-                                    Label(category.label, systemImage: category.symbol).tag(NoteCategory?.some(category))
+                                    Text(category.label).tag(NoteCategory?.some(category))
                                 }
                             }
                         } label: {
@@ -228,6 +228,7 @@ struct Home: View {
         }
         .sheet(isPresented: $configuring) { SettingsView() }
         .overlay(alignment: .bottom) { ToastView().padding(.bottom, 96) }
+        .sheet(item: $book.categorizing) { CategoryPicker(ids: $0.ids) }
         .modifier(NewCategoryPrompt())
         .onChange(of: shown.used) { _, all in
             if let current = filter, !all.contains(current) { filter = nil }
@@ -413,7 +414,7 @@ struct Home: View {
                         withAnimation(.agile) { selection = [note.id] }
                     }
                     Button("Exportar", systemImage: "square.and.arrow.up") { export([note.id]) }
-                    Menu("Categoria", systemImage: "tag") { CategoryPicker(ids: [note.id]) }
+                    Button("Categoria", systemImage: "tag") { book.categorizing = CategoryChoice(ids: [note.id]) }
                     trashButton(note)
                 }
         }
@@ -459,7 +460,7 @@ struct Home: View {
             .accessibilityLabel("Cancelar seleção")
             Spacer(minLength: 0)
             Menu {
-                Menu("Categoria", systemImage: "tag") { CategoryPicker(ids: chosen) }
+                Button("Categoria", systemImage: "tag") { book.categorizing = CategoryChoice(ids: chosen) }
                 Button("Exportar em ZIP", systemImage: "square.and.arrow.up") { export(chosen) }
             } label: {
                 if exporting {

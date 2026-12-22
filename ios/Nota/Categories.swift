@@ -1,47 +1,64 @@
 import SwiftUI
 
-/// Escolha de categoria para uma ou várias notas, com a opção de criar uma nova.
+/// Notas à espera de uma categoria, escolhida numa lista própria.
+struct CategoryChoice: Identifiable {
+    let ids: [String]
+    var id: [String] { ids }
+}
+
+/// Lista simples para trocar a categoria de uma ou várias notas. Criar e apagar ficam em Categorias.
 struct CategoryPicker: View {
     @EnvironmentObject private var book: Notebook
+    @Environment(\.dismiss) private var dismiss
     let ids: [String]
 
-    private var current: NoteCategory? {
+    /// A categoria comum às notas; `nil` quando elas têm categorias diferentes.
+    private var current: NoteCategory?? {
         let values = Set(ids.map { book.notes[$0]?.category })
-        return values.count == 1 ? values.first ?? nil : nil
+        return values.count == 1 ? values.first : nil
     }
 
     var body: some View {
-        Picker("Categoria", selection: Binding(get: { current }, set: { value in
-            for id in ids { book.setCategory(value, of: id) }
-        })) {
-            Text("Sem categoria").tag(NoteCategory?.none)
-            ForEach(book.categories) { category in
-                Label(category.label, systemImage: category.symbol).tag(NoteCategory?.some(category))
+        NavigationStack {
+            List {
+                ForEach([NoteCategory?.none] + book.categories.map(Optional.some), id: \.self) { category in
+                    let chosen = current == .some(category)
+                    Button {
+                        for id in ids { book.setCategory(category, of: id) }
+                        dismiss()
+                    } label: {
+                        HStack {
+                            Text(category?.label ?? "Sem categoria").foregroundStyle(Color.primary)
+                            Spacer()
+                            if chosen { Image(systemName: "checkmark").fontWeight(.semibold) }
+                        }
+                        .contentShape(.rect)
+                    }
+                    .accessibilityAddTraits(chosen ? .isSelected : [])
+                }
             }
+            .navigationTitle("Categoria")
+            .navigationBarTitleDisplayMode(.inline)
         }
-        Button("Nova categoria…", systemImage: "plus") { book.naming = ids }
+        .presentationDetents([.medium, .large])
     }
 }
 
-/// Pede o nome de uma categoria nova e a aplica às notas que pediram.
+/// Pede o nome de uma categoria nova.
 struct NewCategoryPrompt: ViewModifier {
     @EnvironmentObject private var book: Notebook
     @State private var name = ""
 
     func body(content: Content) -> some View {
-        content.alert("Nova categoria", isPresented: Binding(get: { book.naming != nil }, set: { shown in
-            if !shown { Task { @MainActor in book.naming = nil } }
-        })) {
+        content.alert("Nova categoria", isPresented: $book.naming) {
             TextField("Nome", text: $name)
             Button("Criar") {
-                if let category = book.createCategory(name) {
-                    for id in book.naming ?? [] { book.setCategory(category, of: id) }
-                }
+                book.createCategory(name)
                 name = ""
             }
             Button("Cancelar", role: .cancel) { name = "" }
         } message: {
-            Text("Ela aparece no filtro da lista e no menu de cada nota.")
+            Text("Ela aparece no filtro da lista e na escolha de categoria de cada nota.")
         }
     }
 }
@@ -84,7 +101,7 @@ struct CategoriesView: View {
                     Button("Apagar (\(selection.count))", role: .destructive) { confirming = Array(selection) }
                         .disabled(selection.isEmpty)
                 } else {
-                    Button("Nova categoria", systemImage: "plus") { book.naming = [] }
+                    Button("Nova categoria", systemImage: "plus") { book.naming = true }
                 }
             }
         }

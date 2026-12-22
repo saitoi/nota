@@ -423,8 +423,10 @@ final class Notebook: ObservableObject {
         return (previous.count, undo)
     }
 
-    /// Notas à espera do nome de uma categoria nova (nil quando não há pedido).
-    @Published var naming: [String]?
+    /// Pedindo o nome de uma categoria nova.
+    @Published var naming = false
+    /// Notas que vão trocar de categoria (abre a lista de categorias).
+    @Published var categorizing: CategoryChoice?
 
     func setCompleted(_ done: Bool, of id: String) {
         guard let note = notes[id], note.isCompleted != done, !note.deleted else { return }
