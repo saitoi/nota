@@ -9,7 +9,7 @@ struct SwipeAction {
     let perform: () -> Void
 }
 
-/// Linha da lista com ações ao arrastar, no formato da própria nota: um retângulo da altura da linha.
+/// Linha da lista com ações ao arrastar: um quadrado de vidro, de cantos suaves, que cresce com o dedo.
 /// Arrastar um pouco abre o botão; arrastar até passar da metade já executa.
 struct SwipeRow<Content: View>: View {
     let id: String
@@ -41,8 +41,7 @@ struct SwipeRow<Content: View>: View {
                 .contentShape(.rect)
         }
         .buttonStyle(RowButtonStyle())
-        .offset(x: offset)
-        .background(alignment: offset > 0 ? .leading : .trailing) { button }
+        .modifier(SwipeMotion(offset: offset, armed: armed, leading: leading, trailing: trailing, finish: finish))
         .clipped()
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = max($0, 1) }
         .gesture(HorizontalPan(changed: drag, ended: release))
@@ -57,30 +56,6 @@ struct SwipeRow<Content: View>: View {
         }
     }
 
-    @ViewBuilder
-    private var button: some View {
-        if let action {
-            Button {
-                finish(action)
-            } label: {
-                VStack(spacing: 4) {
-                    Image(systemName: action.symbol).font(.body.weight(.semibold))
-                        .scaleEffect(armed ? 1.2 : 1)
-                    Text(action.label).font(.caption.weight(.medium)).lineLimit(1).fixedSize()
-                }
-                .foregroundStyle(.white)
-                .frame(width: max(Swipe.opened, abs(offset)))
-                .frame(maxHeight: .infinity)
-                .background(action.color)
-                .contentShape(.rect)
-            }
-            .buttonStyle(.plain)
-            .frame(width: abs(offset), alignment: offset > 0 ? .trailing : .leading)
-            .clipped()
-            .accessibilityHidden(true)
-        }
-    }
-
     private func drag(_ translation: CGFloat) {
         if base == nil {
             base = offset
@@ -90,7 +65,7 @@ struct SwipeRow<Content: View>: View {
         // Sem ação daquele lado, a linha não sai do lugar.
         offset = min(leading == nil ? 0 : width, max(trailing == nil ? 0 : -width, wanted))
         let passed = Swipe.fires(offset, width: width)
-        if passed != armed { withAnimation(.agile) { armed = passed } }
+        if passed != armed { armed = passed }
     }
 
     private func release(_ velocity: CGFloat) {
@@ -115,11 +90,70 @@ struct SwipeRow<Content: View>: View {
     }
 }
 
+/// Move a linha e desenha o botão a partir do mesmo valor, quadro a quadro: assim o vidro cresce, estica
+/// e encolhe junto com a linha, mesmo num arraste rápido.
+private struct SwipeMotion: ViewModifier, Animatable {
+    var offset: CGFloat
+    let armed: Bool
+    let leading: SwipeAction?
+    let trailing: SwipeAction?
+    let finish: (SwipeAction) -> Void
+
+    var animatableData: CGFloat {
+        get { offset }
+        set { offset = newValue }
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .offset(x: offset)
+            .background(alignment: offset > 0 ? .leading : .trailing) {
+                // Abaixo de 2 pontos é só o balanço final da mola.
+                if abs(offset) > 2, let action = offset > 0 ? leading : trailing { button(action) }
+            }
+            // O valor já chega animado; sem isto a linha animaria de novo, atrasada em relação ao botão.
+            .animation(nil, value: offset)
+    }
+
+    private func button(_ action: SwipeAction) -> some View {
+        Button {
+            finish(action)
+        } label: {
+            VStack(spacing: 4) {
+                Image(systemName: action.symbol).font(.body.weight(.semibold))
+                    .scaleEffect(armed ? 1.2 : 1)
+                    .animation(.agile, value: armed)
+                Text(action.label).font(.caption2.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.7)
+            }
+            .foregroundStyle(.white)
+            .padding(.horizontal, 6)
+            .frame(width: Swipe.width(offset))
+            .frame(maxHeight: .infinity)
+            .contentShape(.rect(cornerRadius: Swipe.corner))
+            .glassEffect(.regular.tint(action.color).interactive(), in: .rect(cornerRadius: Swipe.corner))
+        }
+        .buttonStyle(.plain)
+        .padding(.vertical, 6)
+        .scaleEffect(Swipe.progress(offset))
+        .opacity(Swipe.progress(offset))
+        .frame(width: abs(offset))
+        .accessibilityHidden(true)
+    }
+}
+
 /// As contas do arraste, separadas da tela para poderem ser testadas.
 enum Swipe {
-    /// Largura do botão aberto.
+    /// Quanto a linha anda para mostrar o botão: ele e a folga dos dois lados.
     static let opened: CGFloat = 88
-    static let motion = Animation.snappy(duration: 0.2)
+    static let gap: CGFloat = 10
+    static let corner: CGFloat = 20
+    /// Um pouco mais calmo que o resto do app, para o vidro acompanhar.
+    static let motion = Animation.snappy(duration: 0.38, extraBounce: 0.06)
+
+    /// O botão começa pequeno e chega ao tamanho cheio quando a linha está aberta…
+    static func progress(_ offset: CGFloat) -> CGFloat { min(1, abs(offset) / opened) }
+    /// …e, passando disso, estica com o dedo.
+    static func width(_ offset: CGFloat) -> CGFloat { max(opened, abs(offset)) - gap * 2 }
 
     static func fires(_ offset: CGFloat, width: CGFloat) -> Bool { abs(offset) > width * 0.5 }
 

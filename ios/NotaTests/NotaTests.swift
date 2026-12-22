@@ -782,6 +782,12 @@ final class NotaTests: XCTestCase {
         XCTAssertEqual(Swipe.rest(-15, velocity: -600), -Swipe.opened)
         XCTAssertEqual(Swipe.rest(-80, velocity: 800), 0)
         XCTAssertEqual(Swipe.rest(0, velocity: 900), 0)
+        // O botão cresce até abrir, depois estica, sempre com a mesma folga.
+        XCTAssertEqual(Swipe.progress(0), 0)
+        XCTAssertEqual(Swipe.progress(-44), 0.5)
+        XCTAssertEqual(Swipe.progress(300), 1)
+        XCTAssertEqual(Swipe.width(-30), 68)
+        XCTAssertEqual(Swipe.width(200), 180)
         // Na diagonal, quem ganha é a rolagem.
         XCTAssertTrue(Swipe.begins(CGPoint(x: -300, y: 40)))
         XCTAssertFalse(Swipe.begins(CGPoint(x: 100, y: -100)))
