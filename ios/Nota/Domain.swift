@@ -334,7 +334,10 @@ struct Note: Identifiable, Codable {
     /// Corpo sem o cabeçalho YAML.
     var content: String { NoteMeta.split(body).rest }
     var category: NoteCategory? { meta.kind }
-    /// Nota de tarefa marcada como concluída por inteiro.
+    /// Nota com algo a concluir: uma tarefa, ou qualquer nota com caixas de marcar ou já concluída.
+    /// É a que mostra o círculo; pelo arraste e pelo menu, toda nota pode ser concluída.
+    var isCompletable: Bool { category == .tarefa || isCompleted || MarkdownBlock.hasTasks(content) }
+    /// Nota marcada como concluída por inteiro.
     var isCompleted: Bool { meta.completed != nil }
 
     /// Conclui ou reabre a nota inteira, sem mexer nos itens.
@@ -376,7 +379,7 @@ struct Note: Identifiable, Codable {
             after = MarkdownBlock.toggleTask(in: rest, line: line)
             body = value.join(after)
         }
-        guard category == .tarefa, after != before else { return }
+        guard after != before else { return }
         let tasks = MarkdownBlock.parse(SummarizedBody(body).map { $0.summary + "\n" + $0.transcript } ?? content)
             .compactMap { block -> Bool? in if case .task(_, let done, _, _) = block { return done } else { return nil } }
         guard !tasks.isEmpty else { return }
@@ -656,7 +659,10 @@ enum MarkdownBlock: Equatable {
         }.joined(separator: "\n")
     }
 
-    /// Alterna "- [ ]" e "- [x]" na linha indicada, sem tocar no resto do texto.
+    static func hasTasks(_ text: String) -> Bool {
+        text.contains("[") && parse(text).contains { if case .task = $0 { return true } else { return false } }
+    }
+
     /// Marca ou desmarca todas as caixas do texto, sem tocar no resto.
     static func setAllTasks(in text: String, done: Bool) -> String {
         text.components(separatedBy: "\n").map { raw -> String in
@@ -669,6 +675,7 @@ enum MarkdownBlock: Equatable {
         }.joined(separator: "\n")
     }
 
+    /// Alterna "- [ ]" e "- [x]" na linha indicada, sem tocar no resto do texto.
     static func toggleTask(in text: String, line: Int) -> String {
         var lines = text.components(separatedBy: "\n")
         guard lines.indices.contains(line) else { return text }

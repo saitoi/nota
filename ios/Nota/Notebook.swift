@@ -871,6 +871,7 @@ struct NoteDigest {
     let gist: String?
     let category: NoteCategory?
     let completed: Bool
+    let completable: Bool
 
     init(_ note: Note, stamp: Stamp) {
         self.stamp = stamp
@@ -880,5 +881,6 @@ struct NoteDigest {
         gist = meta.line ?? note.preview
         category = meta.kind
         completed = meta.completed != nil
+        completable = note.isCompletable
     }
 }

@@ -136,7 +136,7 @@ def tasks(body):
 
 def toggle(body, number, done=None):
     """Marca, desmarca ou alterna a caixa de número `number` (a partir de 1).
-    Em notas de tarefa, marcar a última pendente conclui a nota; desmarcar uma a reabre."""
+    Marcar a última pendente conclui a nota, em qualquer categoria; desmarcar uma a reabre."""
     pairs, rest = split(body)
     lines, seen = rest.split("\n"), 0
     for index, line in enumerate(lines):
@@ -151,13 +151,16 @@ def toggle(body, number, done=None):
     else:
         raise IndexError(number)
     body = join(pairs, "\n".join(lines))
-    if get(body, "categoria") == "tarefa":
-        states = [state for state, _ in tasks(body)]
-        if states and all(states):
-            body = complete(body, True)
-        elif get(body, "concluida"):
-            body = complete(body, False)
+    if all(state for state, _ in tasks(body)):
+        body = complete(body, True)
+    elif get(body, "concluida"):
+        body = complete(body, False)
     return body
+
+
+def completable(body):
+    """Nota com algo a concluir: tarefa, ou qualquer nota com caixas de marcar ou já concluída."""
+    return get(body, "categoria") == "tarefa" or bool(get(body, "concluida")) or bool(tasks(body))
 
 
 def finish(body, done=True):

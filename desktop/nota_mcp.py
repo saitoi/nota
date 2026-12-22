@@ -47,12 +47,12 @@ TOOLS = [
          "id": {"type": "string"},
          "categoria": {"type": "string", "description": "nome da categoria (cria se não existir) ou nenhuma"}},
          "required": ["id", "categoria"]}},
-    {"name": "concluir_nota", "description": "Conclui (ou reabre) uma nota de tarefa inteira, marcando (ou desmarcando) todos os itens.",
+    {"name": "concluir_nota", "description": "Conclui (ou reabre) uma nota inteira, de qualquer categoria, marcando (ou desmarcando) todos os itens.",
      "inputSchema": {"type": "object", "properties": {
          "id": {"type": "string"}, "concluida": {"type": "boolean", "default": True}}, "required": ["id"]}},
     {"name": "marcar_item",
      "description": "Marca ou desmarca uma caixa '- [ ]' da nota pelo número (ver 'tarefas' em ler_nota). "
-                    "Marcar a última pendente conclui a nota de tarefa.",
+                    "Marcar a última pendente conclui a nota.",
      "inputSchema": {"type": "object", "properties": {
          "id": {"type": "string"}, "item": {"type": "integer", "minimum": 1},
          "feito": {"type": "boolean", "default": True}}, "required": ["id", "item"]}},

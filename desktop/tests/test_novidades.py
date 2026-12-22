@@ -47,8 +47,13 @@ class Tasks(unittest.TestCase):
         self.assertIsNone(nota_meta.get(body, "concluida"))
         with self.assertRaises(IndexError):
             nota_meta.toggle(body, 9)
-        # Registros: marcar não conclui.
-        self.assertIsNone(nota_meta.get(nota_meta.toggle("- [ ] Só", 1), "concluida"))
+        # A regra vale em qualquer categoria, e também sem categoria.
+        other = nota_meta.toggle("---\ncategoria: Obra\n---\n\n- [ ] A\n- [ ] B", 1)
+        self.assertIsNone(nota_meta.get(other, "concluida"))
+        self.assertTrue(nota_meta.completable(other))
+        self.assertTrue(nota_meta.get(nota_meta.toggle(other, 2), "concluida"))
+        self.assertTrue(nota_meta.get(nota_meta.toggle("- [ ] Só", 1), "concluida"))
+        self.assertFalse(nota_meta.completable("---\ncategoria: registro\n---\n\n- só uma lista"))
         done = nota_meta.complete(body)
         self.assertEqual(nota_meta.complete(done), done)
         self.assertIsNone(nota_meta.get(nota_meta.complete(done, False), "concluida"))

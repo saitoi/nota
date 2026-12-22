@@ -78,8 +78,8 @@ def parse(argv):
     sub.add_argument("file", type=Path, metavar="ARQUIVO")
     sub.add_argument("--title", "-t", default="", metavar="TÍTULO")
     sub.add_argument("--nota", "-n", metavar="ID", help="acrescentar o áudio ao fim desta nota")
-    sub = command("concluir", "concluir uma nota de tarefa e marcar todos os itens (--desfazer reabre e desmarca)", True)
-    sub.add_argument("--desfazer", action="store_true", help="reabrir a tarefa")
+    sub = command("concluir", "concluir uma nota e marcar todos os itens (--desfazer reabre e desmarca)", True)
+    sub.add_argument("--desfazer", action="store_true", help="reabrir a nota")
     sub = command("marcar", "marcar ou desmarcar itens de uma nota (números de ‘nota ver’)", True)
     sub.add_argument("itens", nargs="*", type=int, metavar="N", help="número do item; sem número, lista os itens")
     sub.add_argument("--desmarcar", action="store_true", help="desmarcar em vez de alternar")
@@ -342,7 +342,7 @@ def display_list(store, args):
         found = True
         state = "!" if note["conflictOf"] else "*" if note["pending"] else " "
         mark = (("✓" if nota_meta.get(note["body"], "concluida") else "☐")
-                if nota_meta.get(note["body"], "categoria") == "tarefa" else " ")
+                if nota_meta.completable(note["body"]) else " ")
         moment = nota_meta.created(note).astimezone().strftime("%d/%m %H:%M")
         print(f"{note['id'][:8]} {state}{mark} {moment}  " + safe(note["displayTitle"]))
         line = nota_meta.get(note["body"], "linha")

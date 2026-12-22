@@ -188,7 +188,7 @@ struct Editor: View {
             VStack(alignment: .leading, spacing: 14) {
                 notices(note)
                 HStack(alignment: .firstTextBaseline, spacing: 10) {
-                    if note.category == .tarefa {
+                    if note.isCompletable {
                         Button {
                             withAnimation(.agile) { book.setCompleted(!note.isCompleted, of: id) }
                         } label: {
@@ -200,7 +200,7 @@ struct Editor: View {
                         .buttonStyle(.plain)
                         .disabled(note.deleted)
                         .sensoryFeedback(.success, trigger: note.isCompleted) { _, done in done }
-                        .accessibilityLabel(note.isCompleted ? "Tarefa concluída" : "Concluir tarefa")
+                        .accessibilityLabel(note.isCompleted ? "Nota concluída" : "Concluir nota")
                     }
                     TextField("Título", text: value(\.title), axis: .vertical)
                         .font(.title2.weight(.bold))
@@ -420,11 +420,9 @@ struct Editor: View {
                 .disabled(note.deleted || note.summarySource.isEmpty || book.summarizing.contains(id))
             if !note.deleted {
                 Menu("Categoria", systemImage: note.category?.symbol ?? "tag") { CategoryPicker(ids: [id]) }
-                if note.category == .tarefa {
-                    Button(note.isCompleted ? "Reabrir tarefa" : "Concluir tarefa",
-                           systemImage: note.isCompleted ? "circle" : "checkmark.circle") {
-                        withAnimation(.agile) { book.setCompleted(!note.isCompleted, of: id) }
-                    }
+                Button(note.isCompleted ? "Reabrir nota" : "Concluir nota",
+                       systemImage: note.isCompleted ? "circle" : "checkmark.circle") {
+                    withAnimation(.agile) { book.setCompleted(!note.isCompleted, of: id) }
                 }
                 Button("Adicionar imagem", systemImage: "photo") { choosingPhoto = true }
             }

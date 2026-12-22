@@ -685,12 +685,26 @@ final class NotaTests: XCTestCase {
         XCTAssertEqual(SummarizedBody(note.body)?.summary, "- [ ] Pão\n- [ ] Leite")
         note.complete(true)
         XCTAssertEqual(NoteMeta.split(note.body).meta.join(NoteMeta.split(note.body).rest), note.body)
-        // Em registros, marcar itens não conclui nada.
+        // A regra vale em qualquer categoria, e também sem categoria.
+        for category in ["Aplicativo Nota", "registro", nil] {
+            var other = Note()
+            other.body = "Compras\n- [ ] A\n- [ ] B"
+            other.set { $0.category = category }
+            XCTAssertTrue(other.isCompletable)
+            other.toggleTask(line: 1, inTranscript: false)
+            XCTAssertFalse(other.isCompleted)
+            other.toggleTask(line: 2, inTranscript: false)
+            XCTAssertTrue(other.isCompleted)
+            XCTAssertEqual(other.meta.category, category)
+        }
+        // Sem caixas, o círculo não aparece, mas a nota ainda pode ser concluída e reaberta.
         var record = Note()
-        record.body = "- [ ] Item"
-        record.toggleTask(line: 0, inTranscript: false)
-        XCTAssertEqual(record.body, "- [x] Item")
-        XCTAssertFalse(record.isCompleted)
+        record.body = "Só um relato, com [colchetes]."
+        XCTAssertFalse(record.isCompletable)
+        record.complete(true)
+        XCTAssertTrue(record.isCompleted && record.isCompletable)
+        record.complete(false)
+        XCTAssertFalse(record.isCompletable)
     }
 
     func testTaskSummaryArrivesAsCheckboxes() throws {

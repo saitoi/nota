@@ -192,7 +192,8 @@ Na raiz do projeto, execute `python3 -B -m unittest discover -s desktop/tests -v
 ### Tarefas
 
 Em notas da categoria `tarefa`, os itens do resumo viram caixas `- [ ]`. Marcar ou concluir altera o texto
-da nota, então a mudança vai e volta pela sincronização como qualquer edição.
+da nota, então a mudança vai e volta pela sincronização como qualquer edição. Notas de qualquer categoria podem
+ser concluídas, e marcar a última caixa conclui a nota.
 
 ```bash
 nota marcar ID          # lista os itens numerados

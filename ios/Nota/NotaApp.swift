@@ -371,7 +371,7 @@ struct Home: View {
     private func noteRow(_ note: Note) -> NoteRow {
         let digest = book.digest(note)
         return NoteRow(note: note, digest: digest, time: digest.date.formatted(timeFormat),
-                complete: digest.category == .tarefa && selection == nil ? {
+                complete: digest.completable && selection == nil ? {
                     withAnimation(.agile) { book.setCompleted(!digest.completed, of: note.id) }
                 } : nil,
                 recordingSince: book.recordingID == note.id ? book.started : nil,
@@ -404,11 +404,11 @@ struct Home: View {
                 .navigationLinkIndicatorVisibility(.hidden)
                 .id(note.id)
                 .swipeActions(edge: .leading, allowsFullSwipe: true) {
-                    if book.digest(note).category == .tarefa { completeButton(note) }
+                    completeButton(note)
                 }
                 .swipeActions(edge: .trailing, allowsFullSwipe: true) { trashButton(note) }
                 .contextMenu {
-                    if book.digest(note).category == .tarefa { completeButton(note) }
+                    completeButton(note)
                     Button("Selecionar", systemImage: "checkmark.circle") {
                         withAnimation(.agile) { selection = [note.id] }
                     }
@@ -714,7 +714,7 @@ private struct NoteRow: View {
     let note: Note
     let digest: NoteDigest
     var time: String?
-    /// Nas tarefas: um círculo à direita conclui ou reabre direto na lista.
+    /// Nas notas com algo a concluir: um círculo à direita conclui ou reabre direto na lista.
     var complete: (() -> Void)?
     let recordingSince: Date?
     let reviewing: Bool

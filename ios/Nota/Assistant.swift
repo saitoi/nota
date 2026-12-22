@@ -76,7 +76,7 @@ final class Assistant: ObservableObject {
     func describe(_ note: Note) -> String {
         var parts = [ref(note.id), note.heading]
         if let category = note.category { parts.append(category.label) }
-        if note.category == .tarefa { parts.append(note.isCompleted ? "concluída" : "pendente") }
+        if note.isCompletable { parts.append(note.isCompleted ? "concluída" : "pendente") }
         parts.append(note.date.formatted(.dateTime.day().month(.abbreviated)))
         if let line = note.meta.line, line != note.heading { parts.append(line) }
         return parts.joined(separator: " · ")
@@ -354,7 +354,7 @@ private let notFound = "Referência desconhecida. Use buscarNotas para obter ref
 struct FindNotes: Tool {
     let assistant: Assistant
     let name = "buscarNotas"
-    let description = "Busca notas e as mostra na tela, como um filtro da lista: por assunto, por categoria ou só as tarefas pendentes. Devolve até 8 notas com referência, título e resumo de uma linha."
+    let description = "Busca notas e as mostra na tela, como um filtro da lista: por assunto, por categoria ou só as pendentes. Devolve até 8 notas com referência, título e resumo de uma linha."
 
     @Generable
     struct Arguments {
@@ -362,7 +362,7 @@ struct FindNotes: Tool {
         var consulta: String
         @Guide(description: "Nome de categoria para restringir, ou vazio")
         var categoria: String?
-        @Guide(description: "true para só tarefas não concluídas")
+        @Guide(description: "true para só notas com algo a fazer, ainda não concluídas")
         var pendentes: Bool
     }
 
@@ -372,7 +372,7 @@ struct FindNotes: Tool {
         let category = NoteCategory(arguments.categoria)
         func fits(_ note: Note) -> Bool {
             !note.isTrashed && (category == nil || note.category == category)
-                && (!arguments.pendentes || (note.category == .tarefa && !note.isCompleted))
+                && (!arguments.pendentes || (note.isCompletable && !note.isCompleted))
         }
         let notes: [Note]
         if SearchTerms.tokens(arguments.consulta).isEmpty {
@@ -421,7 +421,7 @@ struct ReadNote: Tool {
 struct CompleteNotes: Tool {
     let assistant: Assistant
     let name = "concluirNotas"
-    let description = "Conclui (marcando todos os itens) ou reabre notas de tarefa."
+    let description = "Conclui (marcando todos os itens) ou reabre notas, de qualquer categoria."
 
     @Generable
     struct Arguments {
@@ -437,7 +437,6 @@ struct CompleteNotes: Tool {
             var done = [String]()
             for ref in arguments.notas {
                 guard let note = assistant.note(ref) else { return notFound }
-                guard note.category == .tarefa else { return "\(note.heading) não é tarefa; mude a categoria antes." }
                 book.setCompleted(arguments.concluida, of: note.id)
                 assistant.log((arguments.concluida ? "Concluída: " : "Reaberta: ") + note.heading, note: note.id)
                 done.append(note.heading)
@@ -564,9 +563,9 @@ struct Capabilities: Tool {
 
     static let text = """
         Posso:
-        • mostrar notas de um assunto, de uma categoria ou as tarefas pendentes
+        • mostrar notas de um assunto, de uma categoria ou só as pendentes
         • criar notas e listas de tarefas
-        • marcar itens e concluir ou reabrir tarefas
+        • marcar itens e concluir ou reabrir notas
         • ler o resumo e os itens de uma nota
         • mudar a categoria de notas e criar ou apagar categorias
         • juntar duas ou mais notas numa só
