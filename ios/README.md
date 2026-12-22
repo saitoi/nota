@@ -6,7 +6,7 @@ Para verificar no Mac, execute `bash macos/validar.sh --abrir` na raiz do projet
 
 ## Uso
 
-- A barra de baixo traz **Ajustes** à esquerda e, à direita, busca, **Opções** (•••), assistente e microfone. **Opções** reúne nova nota de texto, seleção, sincronização manual, categorias e excluídas. A lupa troca a barra pelo campo de busca.
+- A barra de baixo traz **Ajustes** à esquerda e, à direita, **Opções** (•••), busca, assistente e microfone. **Opções** reúne nova nota de texto, seleção, sincronização manual, categorias e excluídas. A lupa troca a barra pelo campo de busca.
 - Em **Ajustes › Transcrição**, use **Baixar português do Brasil** com conexão, se o botão aparecer. O app consulta o suporte e os recursos instalados em pt-BR. Escolhe o SpeechTranscriber ou o DictationTranscriber local quando disponível. A revisão automática é opcional e depende separadamente do Apple Intelligence.
 - Toque no microfone no canto inferior direito. Conceda a permissão de uso e fale. O cronômetro acompanha a gravação. O botão no mesmo local para e inicia a transcrição. Cancelar com confirmação move a gravação para **Excluídas**.
 - Toque na nota para escrever, inclusive durante a transcrição. Cada alteração é gravada no SQLite. A indicação **Salvo no aparelho** passa para **Sincronizado** após o aceite da versão atual. Use **Confirmar texto** uma vez em cada nota de voz para liberar o texto atual e as edições seguintes. A confirmação independe da configuração do servidor.

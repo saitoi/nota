@@ -485,15 +485,9 @@ struct Home: View {
 
     // MARK: Barra inferior
 
-    /// Busca e opções, lado a lado na mesma cápsula.
+    /// Opções e busca, lado a lado na mesma cápsula.
     private func tools(_ notes: [Note]) -> some View {
         HStack(spacing: 0) {
-            Button {
-                withAnimation(.snappy) { searching = true }
-            } label: {
-                toolIcon("magnifyingglass")
-            }
-            .accessibilityLabel("Buscar notas")
             Menu {
                 Button("Nova nota de texto", systemImage: "square.and.pencil") {
                     if let id = book.newText() {
@@ -518,6 +512,12 @@ struct Home: View {
             }
             .menuOrder(.fixed)
             .accessibilityLabel("Opções")
+            Button {
+                withAnimation(.snappy) { searching = true }
+            } label: {
+                toolIcon("magnifyingglass")
+            }
+            .accessibilityLabel("Buscar notas")
         }
         .buttonStyle(.plain)
         .glassEffect(.regular.interactive(), in: .capsule)
