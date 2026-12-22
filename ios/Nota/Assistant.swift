@@ -825,13 +825,9 @@ struct AssistantPanel: View {
     private var composer: some View {
         HStack(spacing: 10) {
             Button(action: close) {
-                Image(systemName: "xmark").font(.title3.weight(.semibold))
-                    .frame(width: 58, height: 58)
-                    .contentShape(.circle)
+                BarIcon(name: "xmark")
             }
-            .buttonStyle(.plain)
-            .glassEffect(.regular.interactive(), in: .circle)
-            .foregroundStyle(.primary)
+            .buttonStyle(BarButtonStyle())
             .accessibilityLabel("Fechar assistente")
             Button { assistant.tap() } label: {
                 HStack(spacing: 12) {
@@ -844,7 +840,7 @@ struct AssistantPanel: View {
                 .font(.body.weight(.medium))
                 .foregroundStyle(.primary)
                 .padding(.horizontal, 18)
-                .frame(maxWidth: .infinity, minHeight: 58)
+                .frame(maxWidth: .infinity, minHeight: BarIcon.size)
                 .contentShape(.capsule)
             }
             .buttonStyle(.plain)

@@ -271,22 +271,17 @@ struct Editor: View {
                         Button(role: .destructive) {
                             withAnimation(.agile) { book.stop(cancel: true) }
                         } label: {
-                            Image(systemName: "trash").font(.body.weight(.semibold)).frame(width: 44, height: 44)
+                            BarIcon(name: "trash")
                         }
-                        .buttonStyle(.glass)
-                        .buttonBorderShape(.circle)
-                        .foregroundStyle(.red)
+                        .buttonStyle(BarButtonStyle())
                         .accessibilityLabel("Descartar acréscimo")
                     } else if canAppend(note) {
                         Button {
                             Task { await book.begin(appendingTo: id) }
                         } label: {
-                            Image(systemName: "mic.badge.plus")
-                                .font(.body.weight(.semibold))
-                                .frame(width: 44, height: 44)
+                            BarIcon(name: "mic.badge.plus")
                         }
-                        .buttonStyle(.glass)
-                        .buttonBorderShape(.circle)
+                        .buttonStyle(BarButtonStyle())
                         .disabled(book.requestingMic)
                         .accessibilityLabel("Acrescentar por voz")
                         .accessibilityHint("Grava mais um trecho e soma ao fim desta nota.")
@@ -295,11 +290,9 @@ struct Editor: View {
                         Button {
                             withAnimation(.agile) { book.stop() }
                         } label: {
-                            Image(systemName: "stop.fill").font(.body.weight(.semibold)).frame(width: 44, height: 44)
+                            BarIcon(name: "stop.fill", tint: .red)
                         }
-                        .buttonStyle(.glassProminent)
-                        .buttonBorderShape(.circle)
-                        .tint(.red)
+                        .buttonStyle(BarButtonStyle())
                         .accessibilityLabel("Parar e acrescentar")
                     } else if let directory = audio(note) {
                         let current = player.noteID == id
@@ -307,13 +300,9 @@ struct Editor: View {
                             if current { player.toggle() }
                             else { player.play(directory, note: id, title: note.heading) }
                         } label: {
-                            Image(systemName: current && player.playing ? "pause.fill" : "play.fill")
-                                .font(.body.weight(.semibold))
-                                .contentTransition(.symbolEffect(.replace))
-                                .frame(width: 44, height: 44)
+                            BarIcon(name: current && player.playing ? "pause.fill" : "play.fill")
                         }
-                        .buttonStyle(.glass)
-                        .buttonBorderShape(.circle)
+                        .buttonStyle(BarButtonStyle())
                         .accessibilityLabel(current && player.playing ? "Pausar áudio" : "Ouvir gravação")
                     }
                     if summarized {
@@ -324,10 +313,12 @@ struct Editor: View {
                                   systemImage: showTranscript ? "text.alignleft" : "waveform")
                                 .font(.subheadline.weight(.semibold))
                                 .contentTransition(.symbolEffect(.replace))
-                                .padding(.horizontal, 6)
-                                .frame(height: 44)
+                                .padding(.horizontal, 18)
+                                .frame(height: BarIcon.size)
+                                .contentShape(.capsule)
+                                .glassEffect(.regular, in: .capsule)
                         }
-                        .buttonStyle(.glass)
+                        .buttonStyle(BarButtonStyle())
                         .accessibilityHint(showTranscript ? "Mostra o resumo." : "Mostra a transcrição completa.")
                     }
                 }
