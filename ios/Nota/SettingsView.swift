@@ -1,3 +1,4 @@
+import FoundationModels
 import SwiftUI
 
 /// Aba de Ajustes: grupos com ícones, uma página para cada assunto e a busca embaixo.
@@ -47,7 +48,7 @@ struct SettingsView: View {
         var words: String {
             switch self {
             case .transcription: "áudio voz modelo whisper cohere idioma português ditado"
-            case .review: "apple intelligence correção texto ditado"
+            case .review: "apple intelligence modelo inteligência correção texto ditado"
             case .search: "assunto palavras apple intelligence"
             case .server: "endereço chave de acesso conectar desconectar"
             case .sync: "enviar áudio imagens conflitos última vez"
@@ -241,6 +242,15 @@ private struct ReviewSettings: View {
                     .disabled(Reviewer.unavailable != nil)
             } footer: {
                 Text(Reviewer.unavailable ?? "O Apple Intelligence sugere correções; você confere antes de aceitar.")
+            }
+            Section {
+                LabeledContent("Modelo", value: "Apple, no iPhone")
+                LabeledContent("Situação", value: Reviewer.unavailable == nil ? "Disponível" : "Indisponível")
+                LabeledContent("Texto por vez", value: "\(SystemLanguageModel.default.contextSize.formatted()) tokens")
+            } header: {
+                Text("Inteligência")
+            } footer: {
+                Text("Faz os resumos, os acréscimos, a busca por assunto e o assistente. O iOS não informa a versão do modelo. Suas notas não saem do iPhone para isso.")
             }
         }
     }
