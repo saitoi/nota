@@ -46,6 +46,9 @@ struct Editor: View {
     @State private var showTranscript = false
     @State private var editing = false
     @FocusState private var focus: Bool
+    /// O que está sendo digitado no resuminho: o cabeçalho guarda a linha sem espaços nas pontas.
+    @State private var line = ""
+    @FocusState private var editingLine: Bool
 
     private func value(_ field: WritableKeyPath<Note, String>) -> Binding<String> {
         Binding(get: { book.notes[id]?[keyPath: field] ?? "" }, set: { newValue in
@@ -74,6 +77,44 @@ struct Editor: View {
             book.setField(\.body, in: id, to: note.meta.join(newValue), archive: firstEdit)
             firstEdit = false
         })
+    }
+
+    /// A linha que aparece embaixo do título na lista de notas.
+    private func gist(_ note: Note) -> some View {
+        TextField("Resuminho", text: $line, axis: .vertical)
+            .font(.subheadline)
+            .foregroundStyle(.secondary)
+            .submitLabel(.done)
+            .focused($editingLine)
+            .disabled(note.deleted)
+            .accessibilityLabel("Resuminho")
+            .accessibilityHint("A linha que aparece na lista de notas.")
+            .onChange(of: note.meta.line, initial: true) { _, saved in
+                if !editingLine { line = saved ?? "" }
+            }
+            .onChange(of: line) { _, typed in
+                guard editingLine else { return }
+                // É uma linha só: Retorno conclui a edição.
+                if typed.contains(where: \.isNewline) {
+                    line = typed.split(whereSeparator: \.isNewline).joined(separator: " ")
+                    editingLine = false
+                    return
+                }
+                saveLine(typed)
+            }
+            .onChange(of: editingLine) { _, focused in
+                guard !focused else { return }
+                saveLine(line)
+                line = book.notes[id]?.meta.line ?? ""
+            }
+    }
+
+    private func saveLine(_ typed: String) {
+        guard let note = book.notes[id] else { return }
+        let body = note.body(line: typed)
+        guard body != note.body else { return }
+        book.setField(\.body, in: id, to: body, archive: firstEdit)
+        firstEdit = false
     }
 
     private func text(_ note: Note) -> Binding<String> {
@@ -167,6 +208,7 @@ struct Editor: View {
                         .foregroundStyle(note.isCompleted ? .secondary : .primary)
                         .disabled(note.deleted)
                 }
+                if !note.content.isEmpty || note.meta.line != nil { gist(note).padding(.top, -8) }
                 if summarized {
                     Text(showTranscript ? "Transcrição" : "Resumo")
                         .font(.caption.weight(.semibold))
@@ -215,7 +257,7 @@ struct Editor: View {
         }
         .scrollDismissesKeyboard(.interactively)
         .overlay(alignment: .bottomTrailing) {
-            if !focus {
+            if !focus && !editingLine {
                 HStack(spacing: 10) {
                     if appendingHere {
                         Text(book.started, style: .timer)
@@ -295,6 +337,7 @@ struct Editor: View {
             }
         }
         .animation(.snappy, value: focus)
+        .animation(.snappy, value: editingLine)
         .animation(.snappy, value: appendingHere)
     }
 

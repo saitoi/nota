@@ -453,6 +453,15 @@ struct Note: Identifiable, Codable {
         body = value.join(rest)
     }
 
+    /// O corpo com outra linha-resumo (o "resuminho" da lista). Vazia, a linha sai do cabeçalho.
+    func body(line: String) -> String {
+        let value = NoteMeta(line: line).line
+        guard value != meta.line else { return body }
+        var copy = self
+        copy.set { $0.line = value }
+        return copy.body
+    }
+
     /// Aplica o resumo se a nota não mudou desde a geração; o título do usuário é preservado.
     mutating func apply(summary proposal: NoteSummary) throws {
         guard proposal.version == version, proposal.source == summarySource, !deleted else {

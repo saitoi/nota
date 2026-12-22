@@ -511,6 +511,32 @@ final class NotaTests: XCTestCase {
         XCTAssertEqual(NoteMeta().join("Texto"), "Texto")
     }
 
+    func testEditingTheOneLinerKeepsTheRestOfTheNote() throws {
+        var note = Note()
+        note.body = "---\ncategoria: tarefa\nlinha: Antiga\ncriada: 2026-12-21T11:55:00Z\ntag: x\n---\n\n## Resumo\n\n- Item\n\n## Transcrição\n\nFala"
+        let before = note
+        note.body = note.body(line: "  Nova: com dois pontos\n")
+        XCTAssertEqual(note.meta.line, "Nova: com dois pontos")
+        XCTAssertEqual(note.gist, "Nova: com dois pontos")
+        XCTAssertEqual(note.content, before.content)
+        XCTAssertEqual(note.meta.category, "tarefa")
+        XCTAssertEqual(note.meta.created, before.meta.created)
+        XCTAssertEqual(note.meta.extra, ["tag: x"])
+        // Digitar um espaço no fim não conta como mudança.
+        XCTAssertEqual(note.body(line: "Nova: com dois pontos "), note.body)
+        // Vazia, a linha sai e a lista volta a mostrar o começo do texto.
+        note.body = note.body(line: " ")
+        XCTAssertNil(note.meta.line)
+        XCTAssertEqual(note.content, before.content)
+        // Uma nota sem cabeçalho ganha um.
+        var plain = Note()
+        plain.body = "Texto comum"
+        XCTAssertEqual(plain.body(line: ""), "Texto comum")
+        plain.body = plain.body(line: "Resuminho")
+        XCTAssertEqual(plain.meta.line, "Resuminho")
+        XCTAssertEqual(plain.content, "Texto comum")
+    }
+
     func testNoteMetaFeedsListAndKeepsCreationOrder() throws {
         var note = Note()
         note.created = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-12-20T10:00:00Z"))
