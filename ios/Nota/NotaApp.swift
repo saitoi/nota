@@ -39,7 +39,18 @@ struct BarIcon: View {
             .contentTransition(.symbolEffect(.replace))
             .frame(width: Self.size, height: Self.size)
             .contentShape(.circle)
-            .glassEffect(.regular.tint(tint).interactive(), in: .circle)
+            .glassEffect(.regular.tint(tint), in: .circle)
+            // Sem fundir com os vizinhos: aparece e some no lugar, sem encolher.
+            .glassEffectTransition(.materialize)
+    }
+}
+
+/// Toque nos botões de vidro: o ícone e o círculo reagem juntos, sempre centrados.
+struct BarButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? 0.9 : 1)
+            .animation(.snappy(duration: 0.15), value: configuration.isPressed)
     }
 }
 
@@ -519,9 +530,11 @@ struct Home: View {
             }
             .accessibilityLabel("Buscar notas")
         }
-        .buttonStyle(.plain)
-        .glassEffect(.regular.interactive(), in: .capsule)
-        .disabled(book.requestingMic)
+        .buttonStyle(BarButtonStyle())
+        .glassEffect(.regular, in: .capsule)
+        .glassEffectTransition(.materialize)
+        // Sem esmaecer enquanto o microfone abre: a barra troca de uma vez só.
+        .allowsHitTesting(!book.requestingMic)
     }
 
     private func toolIcon(_ name: String) -> some View {
@@ -582,22 +595,19 @@ struct Home: View {
 
     private func controls(_ notes: [Note]) -> some View {
         HStack(spacing: 12) {
-            Group {
+            // Um botão só: a engrenagem vira lixeira no mesmo lugar.
+            Button {
                 if capturing {
-                    Button(role: .destructive) {
-                        withAnimation(.snappy) { book.stop(cancel: true) }
-                    } label: {
-                        BarIcon(name: "trash")
-                    }
-                    .accessibilityLabel("Descartar gravação")
-                    .accessibilityHint("Move a gravação para Excluídas.")
+                    withAnimation(.snappy) { book.stop(cancel: true) }
                 } else {
-                    Button { configuring = true } label: { BarIcon(name: "gear") }
-                        .accessibilityLabel("Ajustes")
+                    configuring = true
                 }
+            } label: {
+                BarIcon(name: capturing ? "trash" : "gear")
             }
-            .buttonStyle(.plain)
-            .transition(.scale(scale: 0.6).combined(with: .opacity))
+            .buttonStyle(BarButtonStyle())
+            .accessibilityLabel(capturing ? "Descartar gravação" : "Ajustes")
+            .accessibilityHint(capturing ? "Move a gravação para Excluídas." : "")
             Spacer(minLength: 0)
             if capturing {
                 Text(book.started, style: .timer)
@@ -605,13 +615,13 @@ struct Home: View {
                     .foregroundStyle(.red)
                     .fixedSize()
                     .accessibilityLabel("Tempo de gravação")
-                    .transition(.move(edge: .trailing).combined(with: .opacity))
+                    .transition(.opacity)
                     .onReceive(Timer.publish(every: 1, on: .main, in: .common).autoconnect()) { _ in
                         book.checkRecording()
                     }
             } else {
                 tools(notes)
-                    .transition(.scale(scale: 0.6).combined(with: .opacity))
+                    .transition(.opacity)
                 Button {
                     assistant.book = book
                     assistant.present = { ids in
@@ -625,9 +635,9 @@ struct Home: View {
                 } label: {
                     BarIcon(name: "sparkles")
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(BarButtonStyle())
                 .accessibilityLabel("Assistente")
-                .transition(.scale(scale: 0.6).combined(with: .opacity))
+                .transition(.opacity)
             }
             Button {
                 if capturing {
@@ -639,8 +649,8 @@ struct Home: View {
             } label: {
                 BarIcon(name: capturing ? "stop.fill" : "mic.fill", tint: capturing ? .red : .accentColor)
             }
-            .buttonStyle(.plain)
-            .disabled(book.requestingMic)
+            .buttonStyle(BarButtonStyle())
+            .allowsHitTesting(!book.requestingMic)
             .sensoryFeedback(.impact(weight: .medium), trigger: capturing)
             .accessibilityLabel(capturing ? "Parar" : "Gravar nota de voz")
         }
