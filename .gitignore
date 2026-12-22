@@ -18,3 +18,4 @@ ios/Vendor/whisper.xcframework/
 ios/Models/*.bin
 ios/NotaTests/Fixtures/asr-real/
 ios/NotaTests/Fixtures/minhas-falas/
+*.swp
