@@ -256,9 +256,26 @@ struct Editor: View {
             .padding(.bottom, 90)
         }
         .scrollDismissesKeyboard(.interactively)
-        .overlay(alignment: .bottomTrailing) {
+        .overlay(alignment: .bottom) {
             if !focus && !editingLine {
                 HStack(spacing: 10) {
+                    if summarized {
+                        Button {
+                            withAnimation(.agile) { showTranscript.toggle() }
+                        } label: {
+                            Label(showTranscript ? "Resumo" : "Transcrição",
+                                  systemImage: showTranscript ? "text.alignleft" : "waveform")
+                                .font(.subheadline.weight(.semibold))
+                                .contentTransition(.symbolEffect(.replace))
+                                .padding(.horizontal, 18)
+                                .frame(height: BarIcon.size)
+                                .contentShape(.capsule)
+                                .glassEffect(.regular, in: .capsule)
+                        }
+                        .buttonStyle(BarButtonStyle())
+                        .accessibilityHint(showTranscript ? "Mostra o resumo." : "Mostra a transcrição completa.")
+                    }
+                    Spacer(minLength: 0)
                     if appendingHere {
                         Text(book.started, style: .timer)
                             .font(.body.monospacedDigit().weight(.medium))
@@ -305,26 +322,10 @@ struct Editor: View {
                         .buttonStyle(BarButtonStyle())
                         .accessibilityLabel(current && player.playing ? "Pausar áudio" : "Ouvir gravação")
                     }
-                    if summarized {
-                        Button {
-                            withAnimation(.agile) { showTranscript.toggle() }
-                        } label: {
-                            Label(showTranscript ? "Resumo" : "Transcrição",
-                                  systemImage: showTranscript ? "text.alignleft" : "waveform")
-                                .font(.subheadline.weight(.semibold))
-                                .contentTransition(.symbolEffect(.replace))
-                                .padding(.horizontal, 18)
-                                .frame(height: BarIcon.size)
-                                .contentShape(.capsule)
-                                .glassEffect(.regular, in: .capsule)
-                        }
-                        .buttonStyle(BarButtonStyle())
-                        .accessibilityHint(showTranscript ? "Mostra o resumo." : "Mostra a transcrição completa.")
-                    }
                 }
                 .padding(.horizontal, 20)
                 .padding(.bottom, 12)
-                .transition(.scale(scale: 0.8).combined(with: .opacity))
+                .transition(.opacity)
             }
         }
         .animation(.agile, value: focus)
