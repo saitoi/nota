@@ -26,6 +26,11 @@ private struct BottomBar<Bar: View>: ViewModifier {
     }
 }
 
+extension Animation {
+    /// Ritmo das animações do app inteiro. Para voltar ao anterior, use `.snappy` (0,5 s).
+    static let agile = Animation.snappy(duration: 0.25)
+}
+
 /// Ícone redondo de vidro da barra inferior; todos têm o mesmo tamanho.
 struct BarIcon: View {
     static let size: CGFloat = 52
@@ -149,7 +154,7 @@ struct Home: View {
                 if selecting {
                     ToolbarItem(placement: .topBarLeading) {
                         Button(selection?.count == notes.count ? "Nenhuma" : "Todas") {
-                            withAnimation(.snappy) {
+                            withAnimation(.agile) {
                                 selection = selection?.count == notes.count ? [] : Set(notes.map(\.id))
                             }
                         }
@@ -160,12 +165,12 @@ struct Home: View {
                             .font(.headline)
                             .monospacedDigit()
                             .contentTransition(.numericText())
-                            .animation(.snappy, value: count)
+                            .animation(.agile, value: count)
                     }
                 } else {
                     ToolbarItem(placement: .principal) {
                         Menu {
-                            Picker("Categoria", selection: $filter.animation(.snappy)) {
+                            Picker("Categoria", selection: $filter.animation(.agile)) {
                                 Label("Todas", systemImage: "tray.full").tag(NoteCategory?.none)
                                 ForEach(shown.used) { category in
                                     Label(category.label, systemImage: category.symbol).tag(NoteCategory?.some(category))
@@ -194,7 +199,7 @@ struct Home: View {
                             if path.last != .edit(id) { path.append(.edit(id)) }
                         } close: {
                             // Fechar encerra a conversa (onDisappear): a próxima começa do zero.
-                            withAnimation(.snappy) { talking = false }
+                            withAnimation(.agile) { talking = false }
                         }
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                     } else if searching && !capturing {
@@ -217,7 +222,7 @@ struct Home: View {
                 if path.last != .edit(id) { path.append(.edit(id)) }
             }
         }
-        .animation(.snappy, value: player.noteID)
+        .animation(.agile, value: player.noteID)
         .sheet(item: $shared) { file in
             ShareSheet(url: file.url).presentationDetents([.medium, .large])
         }
@@ -247,7 +252,7 @@ struct Home: View {
             guard !Task.isCancelled else { return }
             let extra = await book.findRelated(search, excluding: found)
             guard !Task.isCancelled else { return }
-            withAnimation(.snappy) { related = extra.map(\.id) }
+            withAnimation(.agile) { related = extra.map(\.id) }
         }
         #if DEBUG
         .task {
@@ -304,7 +309,7 @@ struct Home: View {
             List {
                 if let found {
                     Button {
-                        withAnimation(.snappy) { self.found = nil }
+                        withAnimation(.agile) { self.found = nil }
                     } label: {
                         HStack(spacing: 8) {
                             Image(systemName: "sparkles")
@@ -349,11 +354,11 @@ struct Home: View {
             }
             .listStyle(.plain)
             .scrollDismissesKeyboard(.interactively)
-            .animation(.snappy, value: days.flatMap { $0.notes.map(\.id) })
+            .animation(.agile, value: days.flatMap { $0.notes.map(\.id) })
             .onChange(of: book.recordingID) { _, id in
                 // A nota que começou a ser gravada aparece no topo da lista.
                 guard let id else { return }
-                withAnimation(.snappy) { proxy.scrollTo(id, anchor: .top) }
+                withAnimation(.agile) { proxy.scrollTo(id, anchor: .top) }
             }
             .overlay {
                 if shown.notes.isEmpty && shown.related.isEmpty && !query.isEmpty {
@@ -367,7 +372,7 @@ struct Home: View {
         let digest = book.digest(note)
         return NoteRow(note: note, digest: digest, time: digest.date.formatted(timeFormat),
                 complete: digest.category == .tarefa && selection == nil ? {
-                    withAnimation(.snappy) { book.setCompleted(!digest.completed, of: note.id) }
+                    withAnimation(.agile) { book.setCompleted(!digest.completed, of: note.id) }
                 } : nil,
                 recordingSince: book.recordingID == note.id ? book.started : nil,
                 reviewing: book.reviewing.contains(note.id) || book.adding.contains(note.id),
@@ -379,7 +384,7 @@ struct Home: View {
         if let selection {
             let chosen = selection.contains(note.id)
             Button {
-                withAnimation(.snappy) {
+                withAnimation(.agile) {
                     if chosen { self.selection?.remove(note.id) } else { self.selection?.insert(note.id) }
                 }
             } label: {
@@ -405,7 +410,7 @@ struct Home: View {
                 .contextMenu {
                     if book.digest(note).category == .tarefa { completeButton(note) }
                     Button("Selecionar", systemImage: "checkmark.circle") {
-                        withAnimation(.snappy) { selection = [note.id] }
+                        withAnimation(.agile) { selection = [note.id] }
                     }
                     Button("Exportar", systemImage: "square.and.arrow.up") { export([note.id]) }
                     Menu("Categoria", systemImage: "tag") { CategoryPicker(ids: [note.id]) }
@@ -417,7 +422,7 @@ struct Home: View {
     private func completeButton(_ note: Note) -> some View {
         let done = book.digest(note).completed
         return Button {
-            withAnimation(.snappy) { book.setCompleted(!done, of: note.id) }
+            withAnimation(.agile) { book.setCompleted(!done, of: note.id) }
         } label: {
             Label(done ? "Reabrir" : "Concluir", systemImage: done ? "arrow.uturn.backward" : "checkmark")
         }
@@ -434,7 +439,7 @@ struct Home: View {
             defer { exporting = false }
             do {
                 let url = try await Task.detached(priority: .userInitiated) { try Exporter.archive(items) }.value
-                withAnimation(.snappy) { selection = nil }
+                withAnimation(.agile) { selection = nil }
                 shared = SharedFile(url: url)
             } catch {
                 book.alert = "Não foi possível exportar as notas."
@@ -446,7 +451,7 @@ struct Home: View {
         let chosen = Array(selection ?? [])
         return HStack(spacing: 12) {
             Button {
-                withAnimation(.snappy) { selection = nil }
+                withAnimation(.agile) { selection = nil }
             } label: {
                 BarIcon(name: "xmark")
             }
@@ -469,7 +474,7 @@ struct Home: View {
             .disabled(chosen.isEmpty || exporting)
             .accessibilityLabel("Mais ações com as selecionadas")
             Button(role: .destructive) {
-                withAnimation(.snappy) {
+                withAnimation(.agile) {
                     book.trashOffering(chosen)
                     selection = nil
                 }
@@ -487,7 +492,7 @@ struct Home: View {
 
     private func trashButton(_ note: Note) -> some View {
         Button(role: .destructive) {
-            withAnimation(.snappy) { book.trashOffering([note.id]) }
+            withAnimation(.agile) { book.trashOffering([note.id]) }
         } label: {
             Label("Excluir", systemImage: "trash")
         }
@@ -507,7 +512,7 @@ struct Home: View {
                     }
                 }
                 Button("Selecionar notas", systemImage: "checkmark.circle") {
-                    withAnimation(.snappy) { selection = [] }
+                    withAnimation(.agile) { selection = [] }
                 }.disabled(notes.isEmpty)
                 if book.settings.enabled {
                     Button("Sincronizar agora", systemImage: "arrow.triangle.2.circlepath") {
@@ -524,7 +529,7 @@ struct Home: View {
             .menuOrder(.fixed)
             .accessibilityLabel("Opções")
             Button {
-                withAnimation(.snappy) { searching = true }
+                withAnimation(.agile) { searching = true }
             } label: {
                 toolIcon("magnifyingglass")
             }
@@ -574,7 +579,7 @@ struct Home: View {
             .onTapGesture { typing = true }
             .glassEffect(.regular.interactive(), in: .capsule)
             Button {
-                withAnimation(.snappy) { endSearch() }
+                withAnimation(.agile) { endSearch() }
             } label: {
                 BarIcon(name: "xmark")
             }
@@ -598,7 +603,7 @@ struct Home: View {
             // Um botão só: a engrenagem vira lixeira no mesmo lugar.
             Button {
                 if capturing {
-                    withAnimation(.snappy) { book.stop(cancel: true) }
+                    withAnimation(.agile) { book.stop(cancel: true) }
                 } else {
                     configuring = true
                 }
@@ -625,13 +630,13 @@ struct Home: View {
                 Button {
                     assistant.book = book
                     assistant.present = { ids in
-                        withAnimation(.snappy) {
+                        withAnimation(.agile) {
                             endSearch()
                             filter = nil
                             found = Set(ids)
                         }
                     }
-                    withAnimation(.snappy) { talking = true }
+                    withAnimation(.agile) { talking = true }
                 } label: {
                     BarIcon(name: "sparkles")
                 }
@@ -641,7 +646,7 @@ struct Home: View {
             }
             Button {
                 if capturing {
-                    withAnimation(.snappy) { book.stop() }
+                    withAnimation(.agile) { book.stop() }
                 } else {
                     endSearch()
                     Task { await book.begin() }
@@ -656,7 +661,7 @@ struct Home: View {
         }
         .padding(.horizontal, 20)
         .padding(.vertical, 12)
-        .animation(.snappy, value: capturing)
+        .animation(.agile, value: capturing)
     }
 }
 
@@ -685,7 +690,7 @@ struct ToastView: View {
                 .accessibilityAddTraits(.updatesFrequently)
             }
         }
-        .animation(.snappy, value: book.toast)
+        .animation(.agile, value: book.toast)
     }
 }
 
@@ -748,7 +753,7 @@ private struct NoteRow: View {
                 .accessibilityLabel(digest.completed ? "Reabrir \(digest.heading)" : "Concluir \(digest.heading)")
             }
         }
-        .animation(.snappy, value: recordingSince)
+        .animation(.agile, value: recordingSince)
     }
 
     private var content: some View {
@@ -799,7 +804,7 @@ private struct TrashView: View {
             .navigationLinkIndicatorVisibility(.hidden)
             .swipeActions(edge: .trailing) {
                 Button {
-                    withAnimation(.snappy) { book.edit(note.id) { $0.deleted = false } }
+                    withAnimation(.agile) { book.edit(note.id) { $0.deleted = false } }
                 } label: {
                     Label("Restaurar", systemImage: "arrow.uturn.backward")
                 }
@@ -852,7 +857,7 @@ private struct PlayerBar: View {
                         Text(clock(player.duration - player.elapsed))
                             .font(.caption.monospacedDigit())
                             .foregroundStyle(.secondary)
-                        Button { withAnimation(.snappy) { player.stop() } } label: {
+                        Button { withAnimation(.agile) { player.stop() } } label: {
                             Image(systemName: "xmark")
                                 .font(.footnote.weight(.bold))
                                 .frame(width: 32, height: 32)

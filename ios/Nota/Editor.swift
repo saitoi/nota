@@ -164,7 +164,7 @@ struct Editor: View {
         }
         .onDisappear { book.flush() }
         .onChange(of: focus) { _, focused in
-            if !focused { withAnimation(.snappy) { editing = false } }
+            if !focused { withAnimation(.agile) { editing = false } }
         }
         .photosPicker(isPresented: $choosingPhoto, selection: $photo, matching: .images)
         .onChange(of: photo) { _, item in
@@ -190,7 +190,7 @@ struct Editor: View {
                 HStack(alignment: .firstTextBaseline, spacing: 10) {
                     if note.category == .tarefa {
                         Button {
-                            withAnimation(.snappy) { book.setCompleted(!note.isCompleted, of: id) }
+                            withAnimation(.agile) { book.setCompleted(!note.isCompleted, of: id) }
                         } label: {
                             Image(systemName: note.isCompleted ? "checkmark.circle.fill" : "circle")
                                 .font(.title2)
@@ -235,7 +235,7 @@ struct Editor: View {
                     } else {
                         MarkdownView(text: text(note).wrappedValue, base: book.ledger?.audioDirectory(id)) { line in
                             guard !note.deleted else { return }
-                            withAnimation(.snappy) {
+                            withAnimation(.agile) {
                                 book.toggleTask(id, line: line, inTranscript: SummarizedBody(note.body) != nil && showTranscript)
                             }
                         }
@@ -243,7 +243,7 @@ struct Editor: View {
                         .contentShape(Rectangle())
                         .onTapGesture {
                             guard !note.deleted else { return }
-                            withAnimation(.snappy) { editing = true }
+                            withAnimation(.agile) { editing = true }
                         }
                         .accessibilityAction(named: "Editar") { editing = true }
                     }
@@ -269,7 +269,7 @@ struct Editor: View {
                                 book.checkRecording()
                             }
                         Button(role: .destructive) {
-                            withAnimation(.snappy) { book.stop(cancel: true) }
+                            withAnimation(.agile) { book.stop(cancel: true) }
                         } label: {
                             Image(systemName: "trash").font(.body.weight(.semibold)).frame(width: 44, height: 44)
                         }
@@ -293,7 +293,7 @@ struct Editor: View {
                     }
                     if appendingHere {
                         Button {
-                            withAnimation(.snappy) { book.stop() }
+                            withAnimation(.agile) { book.stop() }
                         } label: {
                             Image(systemName: "stop.fill").font(.body.weight(.semibold)).frame(width: 44, height: 44)
                         }
@@ -318,7 +318,7 @@ struct Editor: View {
                     }
                     if summarized {
                         Button {
-                            withAnimation(.snappy) { showTranscript.toggle() }
+                            withAnimation(.agile) { showTranscript.toggle() }
                         } label: {
                             Label(showTranscript ? "Resumo" : "Transcrição",
                                   systemImage: showTranscript ? "text.alignleft" : "waveform")
@@ -336,9 +336,9 @@ struct Editor: View {
                 .transition(.scale(scale: 0.8).combined(with: .opacity))
             }
         }
-        .animation(.snappy, value: focus)
-        .animation(.snappy, value: editingLine)
-        .animation(.snappy, value: appendingHere)
+        .animation(.agile, value: focus)
+        .animation(.agile, value: editingLine)
+        .animation(.agile, value: appendingHere)
     }
 
     private func canAppend(_ note: Note) -> Bool {
@@ -432,7 +432,7 @@ struct Editor: View {
                 if note.category == .tarefa {
                     Button(note.isCompleted ? "Reabrir tarefa" : "Concluir tarefa",
                            systemImage: note.isCompleted ? "circle" : "checkmark.circle") {
-                        withAnimation(.snappy) { book.setCompleted(!note.isCompleted, of: id) }
+                        withAnimation(.agile) { book.setCompleted(!note.isCompleted, of: id) }
                     }
                 }
                 Button("Adicionar imagem", systemImage: "photo") { choosingPhoto = true }

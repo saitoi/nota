@@ -762,9 +762,9 @@ struct AssistantPanel: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .animation(.snappy, value: assistant.messages)
-        .animation(.snappy, value: assistant.busy)
-        .animation(.snappy, value: assistant.transcribing)
+        .animation(.agile, value: assistant.messages)
+        .animation(.agile, value: assistant.busy)
+        .animation(.agile, value: assistant.transcribing)
     }
 
     private func floating(_ content: some View) -> some View {
@@ -853,7 +853,7 @@ struct AssistantPanel: View {
             .sensoryFeedback(trigger: assistant.listening) { _, now in now ? .start : .stop }
             .accessibilityLabel(status)
         }
-        .animation(.snappy, value: status)
+        .animation(.agile, value: status)
     }
 }
 
@@ -873,7 +873,7 @@ private struct VoiceBars: View {
         }
         .frame(width: 32, height: 28)
         .animation(.easeOut(duration: 0.12), value: level)
-        .animation(.snappy, value: active)
+        .animation(.agile, value: active)
     }
 }
 
