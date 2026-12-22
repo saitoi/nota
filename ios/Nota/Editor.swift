@@ -42,6 +42,7 @@ struct Editor: View {
     @State private var panel: Panel?
     @State private var confirm: Confirm?
     @State private var export = false
+    @State private var revising = false
     @State private var firstEdit = true
     @State private var showTranscript = false
     @State private var editing = false
@@ -156,6 +157,9 @@ struct Editor: View {
                         }
                     }
                     .alert(item: $confirm) { choice in confirmation(choice) }
+                    .sheet(isPresented: $revising) {
+                        ReviseSheet { book.reviseSummary(id, request: $0) }
+                    }
             }
         }
         .navigationBarTitleDisplayMode(.inline)
@@ -421,7 +425,7 @@ struct Editor: View {
             Button("Gerar título e resumo", systemImage: "text.alignleft") { book.summarize(id) }
                 .disabled(note.deleted || note.summarySource.isEmpty || book.summarizing.contains(id))
             if !note.deleted, SummarizedBody(note.body) != nil {
-                Button("Revisar resumo", systemImage: "text.magnifyingglass") { book.reviseSummary(id) }
+                Button("Revisar resumo", systemImage: "text.magnifyingglass") { revising = true }
                     .disabled(book.reviewing.contains(id))
             }
             if !note.deleted {
@@ -467,6 +471,47 @@ struct Editor: View {
                 book.discardAudio(id)
             }, secondaryButton: .cancel())
         }
+    }
+}
+
+/// O que corrigir no resumo. O comentário é opcional: sem ele, a revisão é a geral.
+private struct ReviseSheet: View {
+    let revise: (String) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var request = ""
+    @FocusState private var focus: Bool
+
+    var body: some View {
+        NavigationStack {
+            VStack(alignment: .leading, spacing: 10) {
+                TextField("O que corrigir? (opcional)", text: $request, axis: .vertical)
+                    .lineLimit(2...5)
+                    .focused($focus)
+                    .padding(14)
+                    .background(Color(.secondarySystemFill), in: .rect(cornerRadius: 16))
+                Text("Sem comentário, corrige a escrita e o que não bate com a transcrição.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 20)
+            .padding(.top, 8)
+            .navigationTitle("Revisar resumo")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancelar", systemImage: "xmark") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Revisar", systemImage: "checkmark") {
+                        revise(String(request.prefix(500)))
+                        dismiss()
+                    }
+                }
+            }
+        }
+        .presentationDetents([.height(230)])
+        .onAppear { focus = true }
     }
 }
 

@@ -321,6 +321,49 @@ enum SummaryCheck {
         return foreign.count <= max(1, written.count / 6)
     }
 
+    /// O que mudou a pedido só usa números e negações que estavam na linha, na fala ou no próprio pedido.
+    static func follows(_ old: String, with new: String, known: String) -> Bool {
+        guard numbers(new).isSubset(of: numbers(old).union(numbers(known))) else { return false }
+        let added = Set(words(new)).subtracting(words(old))
+        guard added.intersection(denials).isSubset(of: Set(words(known))) else { return false }
+        // Reescrever com outras palavras pode; crescer, só com o que foi dito.
+        let foreign = stems(added).subtracting(stems(Set(words(old)))).subtracting(stems(Set(words(known))))
+        return foreign.isEmpty || (words(new).count <= words(old).count && foreign.count <= 2)
+    }
+
+    /// O comentário não aponta nada em particular ("revisa a escrita"): vale a revisão geral.
+    static func isGeneric(_ request: String) -> Bool {
+        stems(Set(words(request))).subtracting(asking).subtracting(["erro", "port", "orto", "gram", "gera", "favo"]).isEmpty
+    }
+
+    static func asksToRemove(_ request: String) -> Bool {
+        let roots = ["tir", "apag", "remov", "exclu", "delet", "elimin", "cort", "repet", "duplic", "desnecess"]
+        return asksToJoin(request) || words(request).contains { word in roots.contains { word.hasPrefix($0) } }
+    }
+
+    static func asksToShorten(_ request: String) -> Bool {
+        words(request).contains { word in ["curt", "encurt", "enxut", "menor", "reduz"].contains { word.hasPrefix($0) } }
+    }
+
+    static func sameWords(_ one: String, _ other: String) -> Bool { words(one) == words(other) }
+
+    /// Palavras de quem pede uma mudança, que não dizem de qual item se trata.
+    private static let asking: Set<String> = [
+        "item", "iten", "part", "linh", "resu", "falt", "corr", "muda", "troc", "tira", "apag", "remo", "colo", "deix",
+        "escr", "revi", "nota", "fala", "fale", "sobr", "quer", "prec", "mais", "esta", "para", "isso", "essa", "esse",
+        "acre", "adic", "anot", "dize", "diss", "junt", "comp", "erra", "cert", "quem", "como", "quan", "tudo", "todo", "toda",
+    ]
+
+    static func mentions(_ request: String, _ line: String) -> Bool {
+        !stems(Set(words(request))).subtracting(asking).isDisjoint(with: stems(Set(words(line))))
+    }
+
+    static func asksToJoin(_ request: String) -> Bool {
+        words(request).contains { word in
+            word.hasPrefix("junt") || word.hasPrefix("combin") || ["una", "unir", "una-os", "mescla", "mesclar"].contains(word)
+        }
+    }
+
     /// Números presentes no resumo e ausentes da nota indicam valor, data ou prazo inventado.
     static func inventsNumbers(source: String, summary: String) -> Bool {
         !numbers(summary).isSubset(of: numbers(source))
@@ -351,6 +394,8 @@ struct SummaryLines {
     }
 
     var markdown: String { lines.joined(separator: "\n") }
+    /// As linhas como o modelo as recebe.
+    var numbered: String { editable.enumerated().map { "\($0.offset + 1). \($0.element.text)" }.joined(separator: "\n") }
 
     /// Tira o que o modelo costuma pôr a mais: o número da linha e o "tenho que" da fala.
     private static func clean(_ value: String, number: Int, original: String) -> String {
@@ -376,11 +421,84 @@ struct SummaryLines {
         return found
     }
 
+    /// De quais linhas o pedido fala, pelas palavras em comum; vazio quando não dá para saber.
+    func mentioned(in request: String) -> Set<Int> {
+        Set(editable.indices.filter { SummaryCheck.mentions(request, editable[$0].text) }.map { $0 + 1 })
+    }
+
+    /// O contrário de `shorter`: sem os primeiros trechos, para uma linha nova que veio com o assunto de outra na frente.
+    private static func later(_ text: String) -> [String] {
+        var found = [String]()
+        var rest = text[...]
+        while let cut = [" e ", ", ", "; ", ". "].compactMap({ rest.range(of: $0)?.upperBound }).min() {
+            rest = rest[cut...]
+            found.append(rest.prefix(1).uppercased() + rest.dropFirst())
+        }
+        return found
+    }
+
+    /// Aplica o que a pessoa pediu: mudar, apagar (texto vazio) ou acrescentar (número 0) linhas. Ela pode
+    /// contrariar a fala; o que não pode é entrar número ou negação que ninguém disse, nem sumir o resumo.
+    func changed(_ changes: [(number: Int, text: String)], transcript: String, request: String)
+        -> (text: String, touched: Set<String>, removed: Bool) {
+        var copy = lines.map(Optional.some)
+        var added = [String]()
+        var touched = Set<String>()
+        var removed = false
+        let known = transcript + "\n" + request
+        let about = mentioned(in: request)
+        for change in changes {
+            let target = editable.indices.contains(change.number - 1) ? editable[change.number - 1] : nil
+            guard target != nil || change.number == 0 else { continue }
+            // O modelo às vezes mexe em linhas de que o pedido não falou.
+            guard target == nil || about.isEmpty || about.contains(change.number) else { continue }
+            let whole = Self.clean(change.text, number: change.number, original: target?.text ?? "")
+                .replacing(/\s*\n\s*/, with: " ")
+            // Uma linha só engole o assunto de outra quando o pedido é juntar.
+            // Nem ganha detalhe que ninguém deu.
+            let parts = target == nil ? Self.shorter(whole) + Self.later(whole).map { Self.clean($0, number: 0, original: "") } : Self.shorter(whole)
+            guard let text = whole.isEmpty ? whole : parts.first(where: { part in
+                SummaryCheck.follows(target?.text ?? "", with: part, known: known) &&
+                    (target != nil || SummaryCheck.mentions(request, part)) &&
+                    (SummaryCheck.asksToJoin(request) || !editable.contains {
+                        $0.line != target?.line && SummaryCheck.borrows(target?.text ?? "", with: part, from: $0.text)
+                    })
+            }) else { continue }
+            if text.isEmpty {
+                // Só apaga quando o pedido fala em tirar algo.
+                guard let target, SummaryCheck.asksToRemove(request) else { continue }
+                copy[target.line] = nil
+                removed = true
+            } else if !SummaryCheck.sameWords(text, target?.text ?? ""),
+                      target == nil || !SummaryCheck.asksToShorten(request) || text.count < target!.text.count {
+                if let target {
+                    copy[target.line] = target.marker + text
+                } else {
+                    guard !editable.contains(where: { $0.text == text }) else { continue }
+                    // A linha nova segue o formato da última.
+                    added.append((editable.last?.marker.replacing(/\d+[.)]\s+$/, with: "- ") ?? "- ") + text)
+                }
+                touched.insert(text)
+            }
+        }
+        var result = copy.compactMap { $0 }
+        if let last = editable.last {
+            let place = copy[...last.line].compactMap { $0 }.count
+            result.insert(contentsOf: added, at: place)
+        } else {
+            result += added
+        }
+        guard result.contains(where: { $0.contains(where: \.isLetter) }) else { return (markdown, [], false) }
+        return (result.joined(separator: "\n"), touched, removed)
+    }
+
     /// Aplica as correções seguras, pelo número da linha (a partir de 1); as outras são ignoradas.
-    func corrected(_ corrections: [(number: Int, text: String)], transcript: String) -> String {
+    /// `keeping`: linhas que não devem ser corrigidas.
+    func corrected(_ corrections: [(number: Int, text: String)], transcript: String, keeping: Set<String> = []) -> String {
         var copy = lines
         for correction in corrections where editable.indices.contains(correction.number - 1) {
             let target = editable[correction.number - 1]
+            guard !keeping.contains(target.text) else { continue }
             let text = Self.clean(correction.text, number: correction.number, original: target.text)
             let own = Self.shorter(text).first { part in
                 !editable.contains { $0.line != target.line && SummaryCheck.borrows(target.text, with: part, from: $0.text) }

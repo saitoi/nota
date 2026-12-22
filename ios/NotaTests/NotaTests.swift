@@ -748,6 +748,65 @@ final class NotaTests: XCTestCase {
         XCTAssertTrue(SummaryCheck.corrects("Pintar o teto", with: "Não pintar o teto", transcript: "Não é para pintar o teto."))
     }
 
+    func testCommentCanContradictTheSpeechButNotInvent() {
+        let lines = SummaryLines("- A viagem será em março.\n- [ ] Reservar hotel para 3 pessoas.\n- [x] Comprar mala\n- [ ] Ligar para o Bruno.\n\n![](imagens/a.jpg)")
+        let speech = "A viagem vai ser em março. Reservar hotel pra 3 pessoas. Ligar para o Bruno."
+        // O pedido vale mais que a fala, e a conferência não desfaz o que ele mudou.
+        let month = lines.changed([(1, "1. A viagem será em maio.")], transcript: speech, request: "a viagem é em maio")
+        XCTAssertTrue(month.text.hasPrefix("- A viagem será em maio.\n"))
+        XCTAssertEqual(SummaryLines(month.text).corrected([(1, "A viagem será em março.")], transcript: speech, keeping: month.touched), month.text)
+        // Número que ninguém disse não entra.
+        XCTAssertTrue(lines.changed([(2, "Reservar hotel para 7 pessoas.")], transcript: speech, request: "corrige o hotel").touched.isEmpty)
+        XCTAssertFalse(lines.changed([(2, "Reservar hotel para 5 pessoas.")], transcript: speech, request: "são 5 pessoas").touched.isEmpty)
+        // Apagar só quando o pedido fala nisso; itens marcados e imagens ficam.
+        XCTAssertFalse(lines.changed([(3, "")], transcript: speech, request: "corrige o Bruno").removed)
+        XCTAssertEqual(lines.changed([(3, "")], transcript: speech, request: "tira o item do Bruno").text,
+                       "- A viagem será em março.\n- [ ] Reservar hotel para 3 pessoas.\n- [x] Comprar mala\n\n![](imagens/a.jpg)")
+        // Linha nova entra depois da última, no mesmo formato.
+        XCTAssertEqual(lines.changed([(0, "Levar o cachorro.")], transcript: speech, request: "faltou levar o cachorro").text,
+                       "- A viagem será em março.\n- [ ] Reservar hotel para 3 pessoas.\n- [x] Comprar mala\n- [ ] Ligar para o Bruno.\n- [ ] Levar o cachorro.\n\n![](imagens/a.jpg)")
+        // Resposta real do modelo: tudo numa linha só. Fica de fora, a não ser que o pedido seja juntar.
+        let merged = [(number: 1, text: "A viagem será em março e reservar hotel para 3 pessoas.")]
+        XCTAssertTrue(lines.changed(merged, transcript: speech, request: "completa a viagem").touched.isEmpty)
+        // O pedido diz de qual item fala: os outros não mudam.
+        XCTAssertEqual(lines.mentioned(in: "o item do hotel ficou raso"), [2])
+        XCTAssertEqual(lines.mentioned(in: "corrige a escrita"), [])
+        XCTAssertTrue(lines.changed([(1, "A viagem vai ser em março.")], transcript: speech, request: "o item do hotel ficou raso").touched.isEmpty)
+        XCTAssertTrue(lines.changed([(2, "Reservar hotel para 3 pessoas em março.")], transcript: speech, request: "deixa o hotel mais curto").touched.isEmpty)
+        XCTAssertEqual(lines.changed(merged + [(2, "")], transcript: speech, request: "junta a viagem com o hotel").text.components(separatedBy: "\n").first,
+                       "- A viagem será em março e reservar hotel para 3 pessoas.")
+        // Resposta real do modelo: a linha nova veio com o assunto de outra na frente.
+        XCTAssertTrue(lines.changed([(0, "A viagem será em março e eu preciso levar protetor solar.")], transcript: speech, request: "faltou anotar que preciso levar protetor solar")
+            .text.contains("\n- [ ] Levar protetor solar."))
+        // Resposta real do modelo: um detalhe que ninguém disse sai, o resto fica.
+        XCTAssertEqual(lines.changed([(2, "Reservar hotel para 3 pessoas, perto da praia e tenha piscina.")], transcript: speech + " Perto da praia.", request: "completa o hotel")
+            .text.components(separatedBy: "\n")[1], "- [ ] Reservar hotel para 3 pessoas, perto da praia")
+        XCTAssertTrue(SummaryCheck.isGeneric("revisa a escrita"))
+        XCTAssertTrue(SummaryCheck.isGeneric(" "))
+        XCTAssertFalse(SummaryCheck.isGeneric("a viagem é em maio"))
+        // Apagar tudo não vale: o resumo fica como estava.
+        let one = SummaryLines("- Só isto")
+        XCTAssertEqual(one.changed([(1, "")], transcript: "", request: "apaga").text, "- Só isto")
+    }
+
+    /// Só no aparelho, com textos inventados: TEST_RUNNER_NOTA_REVISAO=1.
+    func testReviseWithCommentOnDevice() async throws {
+        guard ProcessInfo.processInfo.environment["NOTA_REVISAO"] == "1" else { throw XCTSkip("Comparação manual.") }
+        if let reason = Reviewer.unavailable { throw XCTSkip(reason) }
+        let old = "- A viagem será em março.\n- [ ] Reservar hotel para 3 pessoas.\n- [ ] Comprar as passagens de avião.\n- [ ] Pedir ao Bruno a chave da casa."
+        let speech = "A viagem vai ser em março. Tenho que reservar hotel pra 3 pessoas, perto da praia, que aceite cachorro. E comprar as passagens de avião. A chave da casa eu peço pro Bruno."
+        for request in ["a viagem é em maio, não em março", "o item do hotel ficou raso, faltou o que eu falei sobre ele", "tira o item das passagens",
+                        "quem tem a chave é a Carla", "faltou anotar que preciso levar protetor solar", "deixa a parte do hotel mais curta", "acrescenta que o voo é de manhã", "junta o hotel com as passagens"] {
+            let start = Date()
+            let lines = SummaryLines(old)
+            let found = try await Summarizer.changes(for: lines, transcript: speech, request: request)
+            let result = lines.changed(found, transcript: speech, request: request)
+            print("REV \(request) \(String(format: "%.1f", -start.timeIntervalSinceNow)) s\n\(result.text)\n-- proposta: \(found)\nREV fim")
+            // O iOS limita pedidos em sequência.
+            try await Task.sleep(for: .seconds(7))
+        }
+    }
+
     func testLongTranscriptKeepsTheSentencesAboutTheSummary() {
         let filler = String(repeating: "Conversa sobre outro tema qualquer. ", count: 60)
         let text = filler + "O pintor vem na quinta. " + filler

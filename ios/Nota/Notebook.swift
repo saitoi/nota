@@ -88,18 +88,21 @@ final class Notebook: ObservableObject {
             let retry = try database.recover()
             #if DEBUG
             if testing, ProcessInfo.processInfo.environment["NOTA_TEST_SEED"] == "1" {
-                let examples = [("Ideia de teste", 0, 9), ("Reunião fictícia", 0, 12),
-                                ("Ler um artigo", 0, 17), ("Planejar a semana", 1, 18),
-                                ("Outra ideia fictícia", 1, 10), ("Rascunho de teste", 3, 15)]
+                let examples = [("Horta na varanda", "Manjericão e alecrim perto da janela; a pimenteira pede um vaso maior.", 0, 9),
+                                ("Reunião fictícia", "", 0, 12),
+                                ("Artigo sobre sono", "Dormir no mesmo horário pesa mais do que dormir muito num dia só.", 0, 17),
+                                ("Planejar a semana", "Estudar de manhã, exercícios à tarde e a sexta livre para revisar.", 1, 18),
+                                ("História do farol", "O faroleiro mora sozinho, até a noite em que a luz se apaga.", 1, 10),
+                                ("Receita de pão", "Deixar a massa descansar a noite toda na geladeira.", 3, 15)]
                 let calendar = Calendar.current
-                for (title, daysAgo, hour) in examples {
+                for (title, text, daysAgo, hour) in examples {
                     let identifier = try database.create().id
                     try database.update(identifier) {
                         $0.title = title
                         $0.body = title == "Reunião fictícia"
                             ? SummarizedBody(summary: "- Decidir a pauta até sexta\n- Confirmar a sala com a **Ana**\n- [ ] Enviar o convite\n- [x] Reservar o horário",
                                              transcript: "Transcrição fictícia completa da reunião, com detalhes da pauta.").markdown
-                            : "Conteúdo fictício para conferir a lista de notas."
+                            : text
                         // Um trecho vazio basta para a nota mostrar o botão de ouvir.
                         if title == "Reunião fictícia" { $0.voice = Voice(state: .ready) }
                         $0.changed()
@@ -811,8 +814,8 @@ final class Notebook: ObservableObject {
         }
     }
 
-    /// Corrige a escrita do resumo e confere se ele bate com a transcrição.
-    func reviseSummary(_ id: String) {
+    /// Corrige a escrita do resumo e confere se ele bate com a transcrição. O pedido, opcional, diz o que mudar.
+    func reviseSummary(_ id: String, request: String = "") {
         guard let note = notes[id], !note.deleted, let parts = SummarizedBody(note.body),
               !reviewing.contains(id) else { return }
         reviewing.insert(id)
@@ -824,9 +827,12 @@ final class Notebook: ObservableObject {
                 grant.end()
             }
             do {
-                let new = try await Summarizer.revise(parts.summary, transcript: parts.transcript)
+                let (new, attended) = try await Summarizer.revise(parts.summary, transcript: parts.transcript, request: request)
+                if !attended {
+                    reviewIssues[id] = "Não consegui aplicar o seu comentário. Tente dizer qual item mudar e como ele deve ficar."
+                }
                 if new == parts.summary {
-                    show("Resumo conferido: nada a corrigir.")
+                    if attended { show("Resumo conferido: nada a corrigir.") }
                 } else if notes[id].flatMap({ SummarizedBody($0.body) })?.summary == parts.summary {
                     replaceSummary(of: id, parts.summary, with: new, message: "Resumo revisado.")
                 } else {

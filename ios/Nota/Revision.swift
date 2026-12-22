@@ -59,18 +59,80 @@ struct GeneratedCorrections {
     var correcoes: [GeneratedCorrection]
 }
 
+@Generable
+enum GeneratedAction {
+    case mudar
+    /// Tirar a linha do resumo.
+    case apagar
+    /// Uma linha nova, de assunto que nenhuma outra tem.
+    case acrescentar
+}
+
+@Generable
+struct GeneratedChange {
+    @Guide(description: "O que o pedido manda fazer: mudar uma linha, apagar uma linha ou acrescentar uma linha nova")
+    var acao: GeneratedAction
+    @Guide(description: "Número da linha do resumo de que o pedido fala; 0 ao acrescentar")
+    var linha: Int
+    @Guide(description: "A linha inteira como deve ficar; vazio ao apagar")
+    var texto: String
+}
+
+@Generable
+struct GeneratedChanges {
+    @Guide(description: "Só as linhas que o pedido muda")
+    var mudancas: [GeneratedChange]
+}
+
 enum Summarizer {
     /// Corrige a escrita do resumo e o que contradiz a fala. Uma chamada só, que devolve apenas as linhas
     /// com problema. O texto volta igual quando não há o que corrigir.
-    static func revise(_ summary: String, transcript: String) async throws -> String {
-        let lines = SummaryLines(summary)
-        let corrections = try await corrections(for: lines, transcript: transcript)
-        return lines.corrected(corrections, transcript: transcript)
+    /// Com um pedido da pessoa, ele é atendido antes, e a conferência não mexe no que ele mudou.
+    static func revise(_ summary: String, transcript: String, request: String = "") async throws -> (text: String, attended: Bool) {
+        let request = request.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !SummaryCheck.isGeneric(request) else {
+            let lines = SummaryLines(summary)
+            return (lines.corrected(try await corrections(for: lines, transcript: transcript), transcript: transcript), true)
+        }
+        let before = SummaryLines(summary)
+        let asked = before.changed(try await changes(for: before, transcript: transcript, request: request),
+                                   transcript: transcript, request: request)
+        let lines = SummaryLines(asked.text)
+        // O pedido já foi atendido: se a conferência falhar, ele não se perde.
+        let found = (try? await corrections(for: lines, transcript: transcript)) ?? []
+        return (lines.corrected(found, transcript: transcript, keeping: asked.touched), !asked.touched.isEmpty || asked.removed)
+    }
+
+    static func changes(for lines: SummaryLines, transcript: String, request: String) async throws -> [(number: Int, text: String)] {
+        if let reason = Reviewer.unavailable { throw Notice(reason) }
+        let numbered = lines.numbered
+        guard numbered.count + request.count <= room else { throw Notice("Este resumo é longo demais para revisar de uma vez.") }
+        let speech = SummaryCheck.excerpt(of: transcript, about: request + " " + summaryText(lines),
+                                          limit: max(1000, room * 3 / 2 - numbered.count - request.count))
+        let about = lines.mentioned(in: request).sorted()
+        let hint = about.isEmpty ? "" : "\n\nO pedido fala " + (about.count == 1 ? "da linha \(about[0])." : "das linhas \(about.map(String.init).joined(separator: ", ")).")
+        let session = LanguageModelSession(instructions: """
+            Você ajusta o resumo de uma nota conforme o pedido de quem a escreveu.
+            Faça só o que o pedido diz, na linha de que ele fala. Se ele manda tirar algo, apague essa linha. O pedido vale mais que a transcrição, que serve para achar os detalhes que ele cita.
+            Devolva cada linha mudada inteira, com o seu número, mantendo o que o pedido não menciona.
+            Cada linha continua com o seu próprio assunto: nunca traga para ela o que já está em outra linha.
+            Não escreva o pedido no resumo e não invente nomes, números nem prazos. Escreva em português brasileiro.
+            """)
+        let response = try await session.respond(to: "Transcrição:\n\(speech)\n\nResumo:\n\(numbered)\n\nPedido de quem escreveu:\n\(request)\(hint)",
+                                                 generating: GeneratedChanges.self,
+                                                 options: GenerationOptions(sampling: .greedy))
+        return response.content.mudancas.map { change in
+            switch change.acao {
+            case .mudar: return (change.linha, change.texto)
+            case .apagar: return (change.linha, "")
+            case .acrescentar: return (0, change.texto)
+            }
+        }
     }
 
     static func corrections(for lines: SummaryLines, transcript: String) async throws -> [(number: Int, text: String)] {
         if let reason = Reviewer.unavailable { throw Notice(reason) }
-        let numbered = lines.editable.enumerated().map { "\($0.offset + 1). \($0.element.text)" }.joined(separator: "\n")
+        let numbered = lines.numbered
         guard !numbered.isEmpty else { return [] }
         guard numbered.count <= room else { throw Notice("Este resumo é longo demais para revisar de uma vez.") }
         let speech = SummaryCheck.excerpt(of: transcript, about: summaryText(lines), limit: max(1000, room * 3 / 2 - numbered.count))
@@ -152,7 +214,11 @@ enum Summarizer {
     }
 
     /// Quantos caracteres cabem num pedido, deixando metade do contexto para a resposta.
-    private static var room: Int { min(8000, SystemLanguageModel.default.contextSize * 9 / 10) }
+    /// O sistema informa contexto zero quando está ocupado; vale então o menor que existe.
+    private static var room: Int {
+        let size = SystemLanguageModel.default.contextSize
+        return min(8000, (size > 0 ? size : 4096) * 9 / 10)
+    }
 
     /// O resumo inteiro reorganizado com o trecho novo: detalhes entram no item do mesmo assunto e
     /// assuntos novos ganham item próprio. `nil` quando não cabe ou quando algo se perderia.
