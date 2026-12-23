@@ -1,0 +1,3 @@
+// A equipe de assinatura é sua: crie ios/Local.xcconfig, que o git ignora, com a linha
+// DEVELOPMENT_TEAM = SUA_EQUIPE
+#include? "Local.xcconfig"

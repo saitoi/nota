@@ -10,8 +10,10 @@ export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Develope
 export PATH="/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
-DEVICE="${NOTA_DEVICE:-SEU-IPHONE}"
-TEAM="${NOTA_TEAM:-SUAEQUIPE}"
+# O aparelho e a equipe ficam em local.env, na raiz do projeto, fora do git. Veja local.env.example.
+if [ -f "$ROOT/local.env" ]; then . "$ROOT/local.env"; fi
+DEVICE="${NOTA_DEVICE:?Defina NOTA_DEVICE em local.env (xcrun devicectl list devices)}"
+TEAM="${NOTA_TEAM:?Defina NOTA_TEAM em local.env}"
 DAYS="${RENOVAR_DIAS:-3}"
 STATE="$HOME/Library/Application Support/NotaRenovacao"
 BUILD="$STATE/build"

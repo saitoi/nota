@@ -66,7 +66,7 @@ nota --help
 
 1. Compile o Whisper com `bash macos/preparar_whisper.sh CAMINHO_DO_WHISPER_CPP`.
 2. Coloque um modelo multilíngue, como o `ggml-large-v3-turbo-q5_0.bin`, em `ios/Models`. Ele não vem no repositório: são cerca de 547 MiB.
-3. Abra `ios/Nota.xcodeproj`, escolha a sua equipe em **Signing & Capabilities** e rode no aparelho.
+3. Crie `ios/Local.xcconfig` com a linha `DEVELOPMENT_TEAM = SUA_EQUIPE`, abra `ios/Nota.xcodeproj` e rode no aparelho.
 
 O resumo, a revisão e o assistente dependem do Apple Intelligence. Sem ele, gravar, transcrever e escrever continuam funcionando.
 

@@ -3,10 +3,11 @@
 # Os originais e o mapa nota→fala ficam em ~/Library/Application Support/NotaBenchmark (só no Mac);
 # os clipes de 16 kHz ficam em NotaTests/Fixtures/minhas-falas, que o git ignora.
 # Um gabarito já revisado (referencias.json) é preservado; falas novas entram com texto vazio.
-# Uso: bash ios/tools/preparar-minhas-falas.sh [host-ssh]   (padrão: meu-vps)
+# Uso: bash ios/tools/preparar-minhas-falas.sh [host-ssh]   (padrão: NOTA_VPS de local.env)
 set -euo pipefail
-HOST="${1:-meu-vps}"
 HERE="$(cd "$(dirname "$0")/.." && pwd)"
+if [ -f "$HERE/../local.env" ]; then . "$HERE/../local.env"; fi
+HOST="${1:-${NOTA_VPS:?Informe o host SSH ou defina NOTA_VPS em local.env}}"
 FIXTURE="$HERE/NotaTests/Fixtures/minhas-falas"
 PRIVATE="$HOME/Library/Application Support/NotaBenchmark"
 mkdir -p -m 700 "$PRIVATE/originais" "$FIXTURE"

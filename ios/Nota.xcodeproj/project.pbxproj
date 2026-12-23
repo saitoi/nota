@@ -44,6 +44,7 @@
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
+		A15000000000000000000FC1 /* Nota.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Nota.xcconfig; sourceTree = "<group>"; };
 		A1500000000000000000003E /* Nota.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Nota.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		A1500000000000000000003F /* NotaTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = NotaTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		A15000000000000000000041 /* libsqlite3.tbd */ = {isa = PBXFileReference; lastKnownFileType = "sourcecode.text-based-dylib-definition"; name = libsqlite3.tbd; path = usr/lib/libsqlite3.tbd; sourceTree = SDKROOT; };
@@ -104,6 +105,7 @@
 		A15000000000000000000014 = {
 			isa = PBXGroup;
 			children = (
+				A15000000000000000000FC1 /* Nota.xcconfig */,
 				A15000000000000000000015 /* Nota */,
 				A15000000000000000000016 /* NotaTests */,
 				A15000000000000000000018 /* Frameworks */,
@@ -366,9 +368,9 @@
 		};
 		A1500000000000000000006E /* Debug */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = A15000000000000000000FC1 /* Nota.xcconfig */;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
-				DEVELOPMENT_TEAM = "";
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = Nota/Info.plist;
@@ -383,9 +385,9 @@
 		};
 		A1500000000000000000006F /* Release */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = A15000000000000000000FC1 /* Nota.xcconfig */;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
-				DEVELOPMENT_TEAM = "";
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = Nota/Info.plist;
