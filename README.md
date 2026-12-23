@@ -13,6 +13,7 @@ e continuam no terminal pelo seu próprio servidor.
 ![SwiftUI](https://img.shields.io/badge/SwiftUI-Liquid%20Glass-0A84FF?style=flat-square&logo=swift&logoColor=white)
 ![Python 3.9+](https://img.shields.io/badge/Python-3.9%2B-0A84FF?style=flat-square&logo=python&logoColor=white)
 ![Funciona offline](https://img.shields.io/badge/offline-primeiro-0A84FF?style=flat-square)
+[![Licença GPLv3](https://img.shields.io/badge/licen%C3%A7a-GPLv3-0A84FF?style=flat-square)](LICENSE)
 
 <br>
 
@@ -82,8 +83,14 @@ python3 -B -m unittest discover -s desktop/tests
 bash macos/validar.sh   # compila e testa o app no simulador
 ```
 
+## Licença
+
+Copyright © 2026 Pedro Saito. Distribuído sob a [GNU GPL versão 3](LICENSE): você pode usar, estudar, mudar e redistribuir, desde que as versões que distribuir continuem abertas, sob a mesma licença. O programa vem sem garantia.
+
+O Whisper (OpenAI) e o whisper.cpp são MIT; o FluidAudio é Apache 2.0.
+
 ---
 
 <div align="center">
-<sub>Projeto pessoal, feito para uso próprio. O Whisper é da OpenAI, sob licença MIT.</sub>
+<sub>Projeto pessoal, feito para uso próprio.</sub>
 </div>
