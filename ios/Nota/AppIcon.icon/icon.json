@@ -1,0 +1,151 @@
+{
+  "fill": "automatic",
+  "groups": [
+    {
+      "name": "frente",
+      "layers": [
+        {
+          "image-name": "olho.svg",
+          "name": "olho",
+          "glass": false
+        },
+        {
+          "image-name": "mao.svg",
+          "name": "mao",
+          "glass": true
+        }
+      ],
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.5
+      },
+      "specular": true,
+      "translucency": {
+        "enabled": true,
+        "value": 0.15
+      }
+    },
+    {
+      "name": "lapis",
+      "layers": [
+        {
+          "image-name": "lapis-ponta.svg",
+          "name": "lapis-ponta",
+          "glass": false
+        },
+        {
+          "name": "lapis-corpo",
+          "glass": true,
+          "image-name-specializations": [
+            {
+              "value": "lapis-corpo.svg"
+            },
+            {
+              "appearance": "dark",
+              "value": "lapis-corpo-escuro.svg"
+            },
+            {
+              "appearance": "tinted",
+              "value": "lapis-corpo-escuro.svg"
+            }
+          ]
+        },
+        {
+          "image-name": "lapis-madeira.svg",
+          "name": "lapis-madeira",
+          "glass": true
+        }
+      ],
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.5
+      },
+      "specular": true,
+      "translucency": {
+        "enabled": false,
+        "value": 0
+      }
+    },
+    {
+      "name": "figura",
+      "layers": [
+        {
+          "image-name": "cabeca.svg",
+          "name": "cabeca",
+          "glass": true
+        },
+        {
+          "image-name": "corpo.svg",
+          "name": "corpo",
+          "glass": true
+        },
+        {
+          "image-name": "ondas.svg",
+          "name": "ondas",
+          "glass": true
+        },
+        {
+          "image-name": "notas.svg",
+          "name": "notas",
+          "glass": true
+        },
+        {
+          "image-name": "brilhos.svg",
+          "name": "brilhos",
+          "glass": true
+        },
+        {
+          "image-name": "papel.svg",
+          "name": "papel",
+          "glass": true
+        }
+      ],
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.5
+      },
+      "specular": true,
+      "translucency": {
+        "enabled": true,
+        "value": 0.35
+      }
+    },
+    {
+      "name": "fundo",
+      "layers": [
+        {
+          "name": "fundo",
+          "glass": false,
+          "image-name-specializations": [
+            {
+              "value": "fundo.png"
+            },
+            {
+              "appearance": "dark",
+              "value": "fundo-escuro.png"
+            },
+            {
+              "appearance": "tinted",
+              "value": "fundo-escuro.png"
+            }
+          ]
+        }
+      ],
+      "shadow": {
+        "kind": "none",
+        "opacity": 0
+      },
+      "specular": false,
+      "translucency": {
+        "enabled": false,
+        "value": 0
+      }
+    }
+  ],
+  "supported-platforms": {
+    "circles": [
+      "watchOS"
+    ],
+    "squares": "shared"
+  }
+}

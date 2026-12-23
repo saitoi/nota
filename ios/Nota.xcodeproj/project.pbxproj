@@ -24,6 +24,7 @@
 		A150000000000000000002C4 /* Sync.swift in Sources */ = {isa = PBXBuildFile; fileRef = A150000000000000000000D0 /* Sync.swift */; };
 		A150000000000000000002C5 /* Transcription.swift in Sources */ = {isa = PBXBuildFile; fileRef = A150000000000000000000D1 /* Transcription.swift */; };
 		A150000000000000000002C7 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = A150000000000000000000D3 /* Assets.xcassets */; };
+		A150000000000000000002E9 /* AppIcon.icon in Resources */ = {isa = PBXBuildFile; fileRef = A150000000000000000000E9 /* AppIcon.icon */; };
 		A150000000000000000002C8 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = A150000000000000000000D4 /* PrivacyInfo.xcprivacy */; };
 		A15000000000000000000320 /* NotaTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1500000000000000000012C /* NotaTests.swift */; };
 		B15000000000000000000001 /* Vendor/whisper.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = B15000000000000000000002 /* Vendor/whisper.xcframework */; };
@@ -65,6 +66,7 @@
 		A150000000000000000000D1 /* Transcription.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Transcription.swift; sourceTree = "<group>"; };
 		A150000000000000000000D2 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		A150000000000000000000D3 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		A150000000000000000000E9 /* AppIcon.icon */ = {isa = PBXFileReference; lastKnownFileType = folder.iconcomposer.icon; path = AppIcon.icon; sourceTree = "<group>"; };
 		A150000000000000000000D4 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		A1500000000000000000012C /* NotaTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotaTests.swift; sourceTree = "<group>"; };
 		B15000000000000000000002 /* Vendor/whisper.xcframework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcframework; path = Vendor/whisper.xcframework; sourceTree = "<group>"; };
@@ -137,6 +139,7 @@
 				C15000000000000000000012 /* TranscriptionLab.swift */,
 				A150000000000000000000D2 /* Info.plist */,
 				A150000000000000000000D3 /* Assets.xcassets */,
+				A150000000000000000000E9 /* AppIcon.icon */,
 				A150000000000000000000D4 /* PrivacyInfo.xcprivacy */,
 			);
 			path = Nota;
@@ -256,6 +259,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				A150000000000000000002C7 /* Assets.xcassets in Resources */,
+				A150000000000000000002E9 /* AppIcon.icon in Resources */,
 				A150000000000000000002C8 /* PrivacyInfo.xcprivacy in Resources */,
 				B15000000000000000000003 /* Models in Resources */,
 			);
