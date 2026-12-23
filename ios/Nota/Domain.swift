@@ -364,10 +364,57 @@ enum SummaryCheck {
         }
     }
 
+    /// O comentário fala do título ou da linha da lista, e não do resumo.
+    static func asksForHeadline(_ request: String) -> Bool {
+        words(request).contains { word in ["titul", "subtitul", "resuminho", "oneliner"].contains { word.hasPrefix($0) } }
+            || request.localizedCaseInsensitiveContains("nome da nota") || request.localizedCaseInsensitiveContains("one-liner")
+    }
+
+    private static func claims(_ text: String) -> Set<String> { Set(words(text)).intersection(facts).union(numbers(text)) }
+
+    /// O título (ou a linha da lista) ficou para trás: fala de algo que saiu do resumo, ou de uma data ou
+    /// quantidade que o resumo não traz.
+    static func isStale(_ text: String, before: String, after: String) -> Bool {
+        let present = Set(words(after))
+        if !claims(text).isSubset(of: present.union(numbers(after))) { return true }
+        let subject = stems(Set(words(text)))
+        return !subject.intersection(stems(Set(words(before)))).isSubset(of: stems(present))
+    }
+
+    /// Só a escrita mudou: acentos, ou poucas letras em palavras que ninguém disse.
+    private static func fixesSpelling(_ old: String, with new: String, known: String) -> Bool {
+        let before = words(old), after = words(new)
+        guard before != after else {
+            func letters(_ text: String) -> String { text.lowercased().filter { $0.isLetter || $0.isNumber } }
+            return letters(old) != letters(new)
+        }
+        guard before.count == after.count else { return false }
+        let said = Set(words(known))
+        let changed = zip(before, after).filter { $0 != $1 }
+        return changed.count <= 2 && changed.allSatisfy { !said.contains($0) && said.contains($1) && $0.prefix(1) == $1.prefix(1) && abs($0.count - $1.count) <= 2 }
+    }
+
+    /// Se o título (ou a linha da lista) proposto deve entrar no lugar do atual: só quando precisa, e só com
+    /// o que está no resumo, na fala ou no pedido.
+    static func retitles(_ old: String, with new: String, before: String, after: String, transcript: String, request: String) -> Bool {
+        guard new != old, new.contains(where: \.isLetter), new.count <= 100 else { return false }
+        let known = after + "\n" + request
+        guard claims(new).isSubset(of: claims(known)), follows(old, with: new, known: known + "\n" + transcript) else { return false }
+        if asksForHeadline(request) { return true }
+        if isStale(old, before: before, after: after) { return !isStale(new, before: before, after: after) }
+        return fixesSpelling(old, with: new, known: known + "\n" + transcript)
+    }
+
     /// Números presentes no resumo e ausentes da nota indicam valor, data ou prazo inventado.
     static func inventsNumbers(source: String, summary: String) -> Bool {
         !numbers(summary).isSubset(of: numbers(source))
     }
+}
+
+/// O que identifica a nota na lista: o título e a linha logo abaixo.
+struct Headline: Equatable {
+    var title: String
+    var line: String?
 }
 
 /// O resumo linha a linha, para corrigir a escrita sem mexer em marcadores, imagens, títulos e itens concluídos.
@@ -821,6 +868,14 @@ struct Note: Identifiable, Codable {
         if category == .tarefa { convertToTasks() }
         reopenIfPending()
         return true
+    }
+
+    var headline: Headline {
+        get { Headline(title: title, line: meta.line) }
+        set {
+            title = newValue.title
+            if newValue.line != meta.line { set { $0.line = newValue.line } }
+        }
     }
 
     /// Uma nota concluída que ganhou algo a fazer volta a ficar aberta.

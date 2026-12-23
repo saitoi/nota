@@ -840,6 +840,59 @@ final class NotaTests: XCTestCase {
         }
     }
 
+    func testHeadlineChangesOnlyWhenNeeded() {
+        let before = "- A viagem será em março.\n- [ ] Reservar hotel para 3 pessoas.\n- [ ] Comprar as passagens."
+        let after = "- A viagem será em maio.\n- [ ] Comprar as passagens."
+        let speech = "A viagem vai ser em março. Reservar hotel pra 3 pessoas. Comprar as passagens."
+        func ok(_ old: String, _ new: String, _ request: String = "é em maio, e tira o hotel", from: String? = nil, to: String? = nil) -> Bool {
+            SummaryCheck.retitles(old, with: new, before: from ?? before, after: to ?? after, transcript: speech, request: request)
+        }
+        // O mês mudou e o hotel saiu.
+        XCTAssertTrue(ok("Viagem em março", "Viagem em maio"))
+        XCTAssertTrue(ok("Viagem em março, com hotel e passagens", "Viagem em maio, com passagens"))
+        // Continua desatualizado, ou traz o que ninguém disse.
+        XCTAssertFalse(ok("Viagem em março, com hotel", "Viagem em maio, com hotel"))
+        XCTAssertFalse(ok("Viagem em março", "Viagem em junho"))
+        XCTAssertFalse(ok("Viagem em março", "Viagem em maio com a família para Salvador"))
+        // Já estava certo: outra forma de dizer não entra.
+        XCTAssertFalse(ok("Planos da viagem", "Viagem e passagens"))
+        XCTAssertFalse(ok("Planos da viagem", "Planos da viagem."))
+        // Erro de escrita.
+        XCTAssertTrue(ok("Pasagens da viagem", "Passagens da viagem"))
+        XCTAssertTrue(ok("Viagem e reuniao", "Viagem e reunião"))
+        // Pedido sobre o título.
+        XCTAssertTrue(ok("Planos da viagem", "Férias de maio", "muda o título para férias de maio"))
+        XCTAssertTrue(SummaryCheck.asksForHeadline("o resuminho está errado"))
+        XCTAssertFalse(SummaryCheck.asksForHeadline("a viagem é em maio"))
+
+        var note = Note(title: "Viagem em março")
+        note.body = NoteMeta(category: "Viagens", line: "Hotel em março").join(SummarizedBody(summary: before, transcript: speech).markdown)
+        note.headline = Headline(title: "Viagem em maio", line: "Passagens em maio")
+        XCTAssertEqual(note.title, "Viagem em maio")
+        XCTAssertEqual(note.meta.line, "Passagens em maio")
+        XCTAssertEqual(note.meta.category, "Viagens")
+        XCTAssertEqual(SummarizedBody(note.body)?.summary, before)
+    }
+
+    /// Só no aparelho, com textos inventados: TEST_RUNNER_NOTA_REVISAO=1.
+    func testHeadlineOnDevice() async throws {
+        guard ProcessInfo.processInfo.environment["NOTA_REVISAO"] == "1" else { throw XCTSkip("Comparação manual.") }
+        if let reason = Reviewer.unavailable { throw XCTSkip(reason) }
+        let before = "- A viagem será em março.\n- [ ] Reservar hotel para 3 pessoas.\n- [ ] Comprar as passagens de avião."
+        let speech = "A viagem vai ser em março. Tenho que reservar hotel pra 3 pessoas. E comprar as passagens de avião."
+        let cases = [("Viagem em março", "Viagem em março, com hotel e passagens a reservar.", before.replacingOccurrences(of: "março", with: "maio"), "a viagem é em maio"),
+                     ("Hotel e passagens da viagem", "Reservar hotel para 3 pessoas e comprar passagens.", "- A viagem será em março.\n- [ ] Comprar as passagens de avião.", "tira o item do hotel"),
+                     ("Planos da viagem", "Reservar hotel e comprar passagens para a viagem.", before, ""),
+                     ("Planos da viajem", "Reservar otel e comprar passagens para a viagem.", before, ""),
+                     ("Planos da viagem", "Reservar hotel e comprar passagens.", before, "muda o título para Férias em família")]
+        for (title, line, after, request) in cases {
+            let start = Date()
+            let result = try await Summarizer.headline(Headline(title: title, line: line), before: before, after: after, transcript: speech, request: request)
+            print("REV \(title) | \(line) [\(request)] \(String(format: "%.1f", -start.timeIntervalSinceNow)) s\n\(result.title) | \(result.line ?? "-")\nREV fim")
+            try await Task.sleep(for: .seconds(5))
+        }
+    }
+
     func testReplacingSummaryRequiresTheOneTheModelRead() {
         var note = Note()
         note.body = NoteMeta(category: "Obra").join(SummarizedBody(summary: "- [x] A", transcript: "fala").markdown)

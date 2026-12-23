@@ -489,7 +489,7 @@ private struct ReviseSheet: View {
                     .focused($focus)
                     .padding(14)
                     .background(Color(.secondarySystemFill), in: .rect(cornerRadius: 16))
-                Text("Sem comentário, corrige a escrita e o que não bate com a transcrição.")
+                Text("Sem comentário, corrige a escrita e o que não bate com a transcrição. O título acompanha, se precisar.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                 Spacer(minLength: 0)

@@ -84,7 +84,40 @@ struct GeneratedChanges {
     var mudancas: [GeneratedChange]
 }
 
+@Generable
+struct GeneratedHeadline {
+    @Guide(description: "O título da nota; igual ao atual quando ele continua certo")
+    var titulo: String
+    @Guide(description: "A linha que resume a nota, com até 80 caracteres; igual à atual quando ela continua certa")
+    var linha: String
+}
+
 enum Summarizer {
+    /// O título e a linha da lista, acertados com o resumo que acabou de mudar. Voltam iguais quando não é preciso.
+    static func headline(_ old: Headline, before: String, after: String, transcript: String, request: String = "") async throws -> Headline {
+        if let reason = Reviewer.unavailable { throw Notice(reason) }
+        let line = old.line ?? ""
+        guard !old.title.isEmpty || !line.isEmpty, after.count + request.count <= room else { return old }
+        let session = LanguageModelSession(instructions: """
+            Você confere o título e a linha-resumo de uma nota com o resumo dela, que acabou de ser corrigido.
+            Se o título ou a linha diz algo que o resumo desmente ou não traz mais, corrija só esse trecho.
+            Corrija também erros de português. Se já estão certos, repita-os exatamente como estão.
+            Mantenha o tamanho e o estilo. Não invente nomes, números nem prazos. Escreva em português brasileiro.
+            """)
+        let wish = request.isEmpty ? "" : "\n\nPedido de quem escreveu:\n\(request)"
+        let response = try await session.respond(to: "Resumo:\n\(after)\n\nTítulo atual: \(old.title)\nLinha atual: \(line)\(wish)",
+                                                 generating: GeneratedHeadline.self,
+                                                 options: GenerationOptions(sampling: .greedy))
+        func pick(_ current: String, _ proposed: String) -> String {
+            guard !current.isEmpty else { return current }
+            var text = proposed.split(whereSeparator: \.isNewline).joined(separator: " ").trimmingCharacters(in: .whitespaces)
+            if text.hasSuffix("."), !current.hasSuffix(".") { text.removeLast() }
+            return SummaryCheck.retitles(current, with: text, before: before, after: after, transcript: transcript, request: request) ? text : current
+        }
+        let title = pick(old.title, response.content.titulo)
+        return Headline(title: title, line: line.isEmpty ? old.line : shorten(pick(line, response.content.linha)) ?? old.line)
+    }
+
     /// Corrige a escrita do resumo e o que contradiz a fala. Uma chamada só, que devolve apenas as linhas
     /// com problema. O texto volta igual quando não há o que corrigir.
     /// Com um pedido da pessoa, ele é atendido antes, e a conferência não mexe no que ele mudou.
@@ -94,6 +127,8 @@ enum Summarizer {
             let lines = SummaryLines(summary)
             return (lines.corrected(try await corrections(for: lines, transcript: transcript), transcript: transcript), true)
         }
+        // Pedido só sobre o título: o resumo fica como está, e quem atende é `headline`.
+        if SummaryCheck.asksForHeadline(request) { return (summary, false) }
         let before = SummaryLines(summary)
         let asked = before.changed(try await changes(for: before, transcript: transcript, request: request),
                                    transcript: transcript, request: request)

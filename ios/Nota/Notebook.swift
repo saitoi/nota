@@ -728,7 +728,18 @@ final class Notebook: ObservableObject {
                     if !items.isEmpty,
                        let new = try? await Summarizer.reorganize(old, adding: transcription.text, items: items), new != old,
                        notes[id].flatMap({ SummarizedBody($0.body) })?.summary == old {
-                        replaceSummary(of: id, old, with: new, message: "Resumo reorganizado.")
+                        // Título e linha só passam pelo modelo quando o resumo novo os desmente.
+                        var headline: (old: Headline, new: Headline)?
+                        if let before = notes[id]?.headline,
+                           [before.title, before.line ?? ""].contains(where: { SummaryCheck.isStale($0, before: old, after: new) }),
+                           let after = try? await Summarizer.headline(before, before: old, after: new, transcript: transcription.text) {
+                            headline = (before, after)
+                        }
+                        if notes[id].flatMap({ SummarizedBody($0.body) })?.summary == old {
+                            replaceSummary(of: id, old, with: new, headline: headline, message: "Resumo reorganizado.")
+                        } else {
+                            edit(id, archive: false) { $0.append(summary: items) }
+                        }
                     } else if !items.isEmpty {
                         edit(id, archive: false) { $0.append(summary: items) }
                     }
@@ -805,12 +816,20 @@ final class Notebook: ObservableObject {
         }
     }
 
-    /// Troca o resumo e oferece desfazer; a versão anterior também fica no histórico.
-    private func replaceSummary(of id: String, _ old: String, with new: String, message: String) {
-        edit(id) { $0.replace(summary: old, with: new) }
-        let applied = notes[id].flatMap { SummarizedBody($0.body) }?.summary ?? new
+    /// Troca o resumo, com o título e a linha da lista, e oferece desfazer; a versão anterior também fica no
+    /// histórico. O título só muda se ainda for o que o modelo leu.
+    private func replaceSummary(of id: String, _ old: String, with new: String, headline: (old: Headline, new: Headline)? = nil, message: String) {
+        edit(id) { note in
+            guard note.replace(summary: old, with: new) else { return }
+            if let headline, note.headline == headline.old { note.headline = headline.new }
+        }
+        guard let note = notes[id], let applied = SummarizedBody(note.body)?.summary else { return }
+        let current = note.headline
         show(message) { [weak self] in
-            self?.edit(id) { $0.replace(summary: applied, with: old) }
+            self?.edit(id) { note in
+                guard note.replace(summary: applied, with: old) else { return }
+                if let headline, note.headline == current { note.headline = headline.old }
+            }
         }
     }
 
@@ -828,13 +847,18 @@ final class Notebook: ObservableObject {
             }
             do {
                 let (new, attended) = try await Summarizer.revise(parts.summary, transcript: parts.transcript, request: request)
-                if !attended {
+                let before = note.headline
+                // Sem o título, a revisão do resumo ainda vale.
+                let after = (try? await Summarizer.headline(before, before: parts.summary, after: new,
+                                                            transcript: parts.transcript, request: request)) ?? before
+                if !attended, after == before {
                     reviewIssues[id] = "Não consegui aplicar o seu comentário. Tente dizer qual item mudar e como ele deve ficar."
                 }
-                if new == parts.summary {
+                if new == parts.summary, after == before {
                     if attended { show("Resumo conferido: nada a corrigir.") }
                 } else if notes[id].flatMap({ SummarizedBody($0.body) })?.summary == parts.summary {
-                    replaceSummary(of: id, parts.summary, with: new, message: "Resumo revisado.")
+                    replaceSummary(of: id, parts.summary, with: new, headline: (before, after),
+                                   message: new == parts.summary ? "Título revisado." : after == before ? "Resumo revisado." : "Resumo e título revisados.")
                 } else {
                     show("O resumo mudou durante a revisão. Revise de novo.")
                 }
